@@ -17,9 +17,10 @@ import com.example.videoplus.data.VideoPlusRepository
 
 object AppUpdateNotificationHelper {
 
-    const val CHANNEL_ID = "videoplus_updates"
+    const val CHANNEL_ID = "videoplus_updates_quiet"
     private const val CHANNEL_NAME = "Actualizaciones de VideoPlus"
     private const val NOTIFICATION_ID = 4102
+    private const val VIDEOPLUS_ACCENT_COLOR = 0xFF8B2CF5.toInt()
     const val EXTRA_OPEN_UPDATE_SHEET = "extra_open_update_sheet"
 
     fun ensureChannel(context: Context) {
@@ -31,9 +32,12 @@ object AppUpdateNotificationHelper {
         val channel = NotificationChannel(
             CHANNEL_ID,
             CHANNEL_NAME,
-            NotificationManager.IMPORTANCE_DEFAULT
+            NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Avisos cuando hay una nueva versión oficial de VideoPlus en GitHub Releases"
+            description = "Avisos silenciosos cuando hay una nueva versión oficial de VideoPlus en GitHub Releases"
+            setShowBadge(false)
+            enableVibration(false)
+            setSound(null, null)
         }
         manager.createNotificationChannel(channel)
     }
@@ -68,11 +72,14 @@ object AppUpdateNotificationHelper {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("Nueva versión de VideoPlus disponible (v${release.versionName})")
-            .setContentText("Toca para ver los cambios y actualizar")
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setColor(VIDEOPLUS_ACCENT_COLOR)
+            .setContentTitle("VideoPlus v${release.versionName} disponible")
+            .setContentText("Toca para ver novedades y actualizar")
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
+            .addAction(0, "Ver novedades", pendingIntent)
             .build()
 
         return runCatching {

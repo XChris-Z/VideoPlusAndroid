@@ -881,9 +881,24 @@ private fun LiquidChangelogDialog(onDismiss: () -> Unit) {
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "v1.4.1 · Instagram JSON recursivo, Notificación de updates y Borrado real",
+                        text = "v1.4.3 · Blindaje de actualizaciones, aviso sutil y galería README",
                         style = VideoPlusTheme.hudTypography.telemetryValue,
                         color = colors.accentPrimarySoft
+                    )
+                    Text(
+                        text = "• Verificación estricta de tag vs versionName/versionCode en GitHub Actions y verificación interna del APK descargado antes de instalar.\n• CacheControl.FORCE_NETWORK y nombre único por versión para evitar instalar cachés viejas.\n• Notificación silenciosa (IMPORTANCE_LOW) y píldora Liquid Glass compacta y animada en Inicio.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textBody
+                    )
+                }
+
+                HorizontalDivider(thickness = 0.7.dp, color = colors.glassDivider)
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "v1.4.1 · Instagram JSON recursivo, Notificación de updates y Borrado real",
+                        style = VideoPlusTheme.hudTypography.telemetryValue,
+                        color = colors.textPrimary
                     )
                     Text(
                         text = "• Extractor de Instagram con detección de redirecciones a login, validación JSON, lectura de <script type=\"application/json\" data-sjs> y buscador recursivo de carousel_media / edge_sidecar_to_children.\n• Notificación real del sistema y revisión periódica cada 24h con WorkManager al detectar nueva release en GitHub + banner descartable en Inicio.\n• Borrado real de archivos del teléfono en Historial y visores usando MediaStore.createDeleteRequest / RecoverableSecurityException y confirmación explícita.",

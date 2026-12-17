@@ -4,8 +4,11 @@ import android.content.ClipData
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -52,7 +55,6 @@ import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -60,6 +62,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -70,6 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -161,42 +165,82 @@ fun HomeScreen(
 
         val bannerRelease = (uiState.appUpdateState as? AppUpdateState.Available)?.release
             ?: (uiState.appUpdateState as? AppUpdateState.ReadyToInstall)?.release
-        if (bannerRelease != null && uiState.updateBannerDismissedForVersion != bannerRelease.versionName) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(colors.purpleGlassFill)
-                    .border(0.9.dp, colors.purpleGlassBorder, RoundedCornerShape(14.dp))
-                    .clickable(onClick = onOpenUpdateSheet)
-                    .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.SystemUpdate,
-                    contentDescription = null,
-                    tint = colors.accentPrimarySoft,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = "VideoPlus v${bannerRelease.versionName} disponible · Actualizar",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = { onDismissUpdateBanner(bannerRelease.versionName) },
-                    modifier = Modifier.size(28.dp)
+        var lastShownRelease by remember { mutableStateOf(bannerRelease) }
+        if (bannerRelease != null) {
+            lastShownRelease = bannerRelease
+        }
+        val showUpdatePill = bannerRelease != null &&
+            uiState.updateBannerDismissedForVersion != bannerRelease.versionName
+
+        AnimatedVisibility(
+            visible = showUpdatePill,
+            enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { -it / 3 },
+            exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
+        ) {
+            val activeRelease = bannerRelease ?: lastShownRelease
+            if (activeRelease != null) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Ocultar aviso",
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.glassSurface)
+                            .border(
+                                width = 0.9.dp,
+                                brush = Brush.horizontalGradient(
+                                    listOf(
+                                        colors.accentPrimary.copy(alpha = 0.72f),
+                                        colors.purpleGlassBorder
+                                    )
+                                ),
+                                shape = RoundedCornerShape(999.dp)
+                            )
+                            .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = colors.accentPrimarySoft,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "v${activeRelease.versionName} disponible",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onOpenUpdateSheet),
+                            shape = RoundedCornerShape(999.dp),
+                            color = colors.purpleGlassFill,
+                            border = BorderStroke(0.8.dp, colors.purpleGlassBorder)
+                        ) {
+                            Text(
+                                text = "Actualizar",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { onDismissUpdateBanner(activeRelease.versionName) },
+                            modifier = Modifier.size(22.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Ocultar aviso",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

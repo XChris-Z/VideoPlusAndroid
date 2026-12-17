@@ -54,4 +54,33 @@ class AppUpdateManagerTest {
         assertEquals(127400000L, nonNull.assetSizeBytes)
         assertTrue(nonNull.releaseNotes.contains("Corrección de descargas"))
     }
+
+    @Test
+    fun parseReleaseJson_prioritizesApkMatchingTagVersionOverGenericApk() {
+        val sampleJson = """
+            {
+              "tag_name": "v1.4.3",
+              "body": "Actualización v1.4.3",
+              "assets": [
+                {
+                  "name": "VideoPlus-v1.4.1-release.apk",
+                  "size": 127000000,
+                  "browser_download_url": "https://github.com/XChris-Z/VideoPlusAndroid/releases/download/v1.4.3/VideoPlus-v1.4.1-release.apk"
+                },
+                {
+                  "name": "VideoPlus-v1.4.3-release.apk",
+                  "size": 128000000,
+                  "browser_download_url": "https://github.com/XChris-Z/VideoPlusAndroid/releases/download/v1.4.3/VideoPlus-v1.4.3-release.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val release = AppUpdateManager.parseReleaseJson(sampleJson)
+        assertNotNull(release)
+        val nonNull = release!!
+        assertEquals("1.4.3", nonNull.versionName)
+        assertEquals("VideoPlus-v1.4.3-release.apk", nonNull.assetName)
+        assertEquals(128000000L, nonNull.assetSizeBytes)
+    }
 }

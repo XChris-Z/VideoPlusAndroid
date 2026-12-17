@@ -2,6 +2,8 @@ package com.example.videoplus.core.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -118,6 +121,7 @@ class AppUpdateManager(context: Context) {
 
         val request = Request.Builder()
             .url(GITHUB_LATEST_RELEASE_URL)
+            .cacheControl(CacheControl.FORCE_NETWORK)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", USER_AGENT)
             .get()
@@ -175,11 +179,9 @@ class AppUpdateManager(context: Context) {
             val updatesDir = File(appContext.cacheDir, "updates").apply { mkdirs() }
             cleanOldUpdateApks(updatesDir)
 
-            val safeName = release.assetName
-                .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
-                .ifBlank { "VideoPlus-v${release.versionName}.apk" }
-            val tempFile = File(updatesDir, "$safeName.part")
-            val finalFile = File(updatesDir, safeName)
+            val versionSafeName = "VideoPlus-v${release.versionName}-update.apk"
+            val tempFile = File(updatesDir, "$versionSafeName.part")
+            val finalFile = File(updatesDir, versionSafeName)
 
             _updateState.value = AppUpdateState.Downloading(
                 release = release,
@@ -191,6 +193,7 @@ class AppUpdateManager(context: Context) {
             try {
                 val request = Request.Builder()
                     .url(release.downloadUrl)
+                    .cacheControl(CacheControl.FORCE_NETWORK)
                     .header("User-Agent", USER_AGENT)
                     .get()
                     .build()
@@ -303,6 +306,22 @@ class AppUpdateManager(context: Context) {
             return InstallLaunchOutcome.FILE_MISSING
         }
 
+        val archiveInfo = readPackageArchiveInfo(apkFile)
+        if (archiveInfo == null) {
+            _updateState.value = AppUpdateState.Error("El archivo APK descargado no es válido o está dañado.")
+            return InstallLaunchOutcome.ERROR
+        }
+        val apkVersionName = archiveInfo.versionName?.trim().orEmpty()
+        if (apkVersionName.isNotEmpty() && !isRemoteNewer(apkVersionName, BuildConfig.VERSION_NAME)) {
+            runCatching { apkFile.delete() }
+            pendingApkFile = null
+            pendingRelease = null
+            _updateState.value = AppUpdateState.Error(
+                "El APK publicado en esta Release aún contiene la versión v$apkVersionName."
+            )
+            return InstallLaunchOutcome.ERROR
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !appContext.packageManager.canRequestPackageInstalls()
         ) {
@@ -368,6 +387,20 @@ class AppUpdateManager(context: Context) {
             "package:${appContext.packageName}".toUri()
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { appContext.startActivity(intent) }
+    }
+
+    private fun readPackageArchiveInfo(apkFile: File): PackageInfo? {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.packageManager.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(0L)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appContext.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            }
+        }.getOrNull()
     }
 
     private fun cleanOldUpdateApks(updatesDir: File) {
@@ -438,20 +471,37 @@ class AppUpdateManager(context: Context) {
             if (parseSemVer(normalized) == null) return null
 
             val assets = json.optJSONArray("assets") ?: return null
-            var chosenUrl: String? = null
-            var chosenName: String? = null
-            var chosenSize = 0L
+            var fallbackUrl: String? = null
+            var fallbackName: String? = null
+            var fallbackSize = 0L
+
+            var versionMatchUrl: String? = null
+            var versionMatchName: String? = null
+            var versionMatchSize = 0L
+
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
                 val name = asset.optString("name").trim()
                 val downloadUrl = asset.optString("browser_download_url").trim()
                 if (name.endsWith(".apk", ignoreCase = true) && downloadUrl.startsWith("http")) {
-                    chosenName = name
-                    chosenUrl = downloadUrl
-                    chosenSize = asset.optLong("size", 0L)
-                    break
+                    val size = asset.optLong("size", 0L)
+                    if (fallbackUrl == null) {
+                        fallbackName = name
+                        fallbackUrl = downloadUrl
+                        fallbackSize = size
+                    }
+                    if (name.contains(normalized, ignoreCase = true)) {
+                        versionMatchName = name
+                        versionMatchUrl = downloadUrl
+                        versionMatchSize = size
+                        break
+                    }
                 }
             }
+
+            val chosenUrl = versionMatchUrl ?: fallbackUrl
+            val chosenName = versionMatchName ?: fallbackName
+            val chosenSize = if (versionMatchUrl != null) versionMatchSize else fallbackSize
 
             if (chosenUrl == null || chosenName == null) return null
             val body = json.optString("body").trim()

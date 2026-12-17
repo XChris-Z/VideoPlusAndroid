@@ -1,6 +1,33 @@
-# VideoPlus Android (`v1.3.3`)
+# VideoPlus Android (`v1.4.3`)
+
+## ¿Qué es VideoPlus?
 
 Aplicación nativa Android en **Kotlin + Jetpack Compose + Material 3** para descargar y reproducir videos, música, imágenes y carruseles desde **TikTok** (priorizando máxima calidad sin marca de agua), **YouTube**, **Instagram** y **X / Twitter**, 100 % en el dispositivo.
+
+## Capturas de pantalla
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center">
+        <img src="docs/screenshots/inicio.png" width="210" alt="Inicio y detección rápida" /><br />
+        <sub><b>Inicio y detección rápida</b></sub>
+      </td>
+      <td align="center">
+        <img src="docs/screenshots/selector.png" width="210" alt="Menú de calidad y carrusel" /><br />
+        <sub><b>Menú de calidad y carrusel</b></sub>
+      </td>
+      <td align="center">
+        <img src="docs/screenshots/historial.png" width="210" alt="Historial con miniaturas" /><br />
+        <sub><b>Historial con miniaturas</b></sub>
+      </td>
+      <td align="center">
+        <img src="docs/screenshots/ajustes.png" width="210" alt="Sesiones locales y actualizaciones" /><br />
+        <sub><b>Sesiones locales y actualizaciones</b></sub>
+      </td>
+    </tr>
+  </table>
+</div>
 
 ---
 
