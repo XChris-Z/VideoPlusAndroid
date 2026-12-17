@@ -20,6 +20,29 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val keystoreFilePath = providers.environmentVariable("KEYSTORE_FILE").orNull?.takeIf { it.isNotBlank() }
+    val keystorePassword = providers.environmentVariable("KEYSTORE_PASSWORD").orNull?.takeIf { it.isNotBlank() }
+    val keyAliasEnv = providers.environmentVariable("KEY_ALIAS").orNull?.takeIf { it.isNotBlank() }
+    val keyPasswordEnv = providers.environmentVariable("KEY_PASSWORD").orNull?.takeIf { it.isNotBlank() }
+    val resolvedKeystoreFile = keystoreFilePath?.let { path ->
+        rootProject.file(path).takeIf { it.exists() } ?: file(path).takeIf { it.exists() }
+    }
+    val hasReleaseSigning = resolvedKeystoreFile != null &&
+        keystorePassword != null &&
+        keyAliasEnv != null &&
+        keyPasswordEnv != null
+
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = resolvedKeystoreFile
+                storePassword = keystorePassword
+                keyAlias = keyAliasEnv
+                keyPassword = keyPasswordEnv
+            }
+        }
+    }
+
     buildTypes {
         debug {
             ndk {
@@ -30,6 +53,9 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
