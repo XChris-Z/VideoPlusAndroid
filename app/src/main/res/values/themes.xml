@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.VideoPlus.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/videoplus_canvas_oled</item>
+        <item name="windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="postSplashScreenTheme">@style/Theme.VideoPlus</item>
+    </style>
+
+    <style name="Theme.VideoPlus" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/videoplus_canvas_oled</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

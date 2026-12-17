@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-path
+        name="external_movies"
+        path="Movies/VideoPlus" />
+    <external-path
+        name="external_music"
+        path="Music/VideoPlus" />
+    <cache-path
+        name="cache_downloads"
+        path="downloads" />
+</paths>

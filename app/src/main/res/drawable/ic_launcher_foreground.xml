@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Contenedor cristal morado dentro de la zona segura (30..78) -->
+    <path android:pathData="M36,30L72,30A6,6 0 0,1 78,36L78,72A6,6 0 0,1 72,78L36,78A6,6 0 0,1 30,72L30,36A6,6 0 0,1 36,30Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="76"
+                android:endY="78"
+                android:startX="32"
+                android:startY="30"
+                android:type="linear">
+                <item
+                    android:color="#FFA855F7"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF8B2CF5"
+                    android:offset="0.55" />
+                <item
+                    android:color="#FF6D28D9"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Brillo especular superior -->
+    <path
+        android:pathData="M36,30.5L72,30.5A5.5,5.5 0 0,1 77.5,36L77.5,72A5.5,5.5 0 0,1 72,77.5L36,77.5A5.5,5.5 0 0,1 30.5,72L30.5,36A5.5,5.5 0 0,1 36,30.5Z"
+        android:strokeWidth="1.0"
+        android:strokeColor="#40FFFFFF" />
+
+    <!-- Símbolo geométrico Play -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M44,41.5L63.5,52.5L44,63.5Z" />
+
+    <!-- Flecha limpia de descarga inferior -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M67,44V58M62.5,53.5L67,58L71.5,53.5"
+        android:strokeWidth="3.2"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Base horizontal de descarga -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M43,69H71"
+        android:strokeWidth="2.8"
+        android:strokeColor="#CCFFFFFF"
+        android:strokeLineCap="round" />
+</vector>

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Emblema centrado seguro para máscara circular de Android 12+ SplashScreen -->
+    <path android:pathData="M34,26L74,26A8,8 0 0,1 82,34L82,74A8,8 0 0,1 74,82L34,82A8,8 0 0,1 26,74L26,34A8,8 0 0,1 34,26Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="80"
+                android:endY="82"
+                android:startX="28"
+                android:startY="26"
+                android:type="linear">
+                <item
+                    android:color="#FFA855F7"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF8B2CF5"
+                    android:offset="0.55" />
+                <item
+                    android:color="#FF6D28D9"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <path
+        android:pathData="M34,26.6L74,26.6A7.4,7.4 0 0,1 81.4,34L81.4,74A7.4,7.4 0 0,1 74,81.4L34,81.4A7.4,7.4 0 0,1 26.6,74L26.6,34A7.4,7.4 0 0,1 34,26.6Z"
+        android:strokeWidth="1.0"
+        android:strokeColor="#48FFFFFF" />
+
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M42,39L63,51L42,63Z" />
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M67.5,42V58M62.5,53L67.5,58L72.5,53"
+        android:strokeWidth="3.4"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M41.5,70H72.5"
+        android:strokeWidth="3.0"
+        android:strokeColor="#CCFFFFFF"
+        android:strokeLineCap="round" />
+</vector>
