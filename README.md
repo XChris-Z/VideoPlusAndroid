@@ -1,8 +1,23 @@
-# VideoPlus Android (`v1.4.3`)
+<div align="center">
+
+# VideoPlus
+
+**Descargador multimedia nativo y 100% local para Android**  
+Videos, música, fotos y carruseles de YouTube, TikTok, Instagram y X (Twitter) sin servidores externos ni anuncios.
+
+[![Última versión](https://img.shields.io/github/v/release/XChris-Z/VideoPlusAndroid?style=for-the-badge&label=%C3%9Altima%20versi%C3%B3n&color=8B2CF5)](https://github.com/XChris-Z/VideoPlusAndroid/releases/latest)
+[![Actualizado](https://img.shields.io/github/release-date/XChris-Z/VideoPlusAndroid?style=for-the-badge&label=Actualizado&color=1F2937)](https://github.com/XChris-Z/VideoPlusAndroid/releases)
+[![Android](https://img.shields.io/badge/Android-100%25%20Local-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/XChris-Z/VideoPlusAndroid/releases/latest)
+
+</div>
+
+---
 
 ## ¿Qué es VideoPlus?
 
-Aplicación nativa Android en **Kotlin + Jetpack Compose + Material 3** para descargar y reproducir videos, música, imágenes y carruseles desde **TikTok** (priorizando máxima calidad sin marca de agua), **YouTube**, **Instagram** y **X / Twitter**, 100 % en el dispositivo.
+**VideoPlus** es una aplicación nativa para Android diseñada para descargar y gestionar contenido multimedia directamente en tu dispositivo con fluidez y privacidad. Todo el procesamiento, la extracción de enlaces, la conversión y el guardado en galería ocurren **exclusivamente en tu teléfono**, sin depender de servidores intermedios ni servicios de terceros.
+
+---
 
 ## Capturas de pantalla
 
@@ -33,69 +48,57 @@ Aplicación nativa Android en **Kotlin + Jetpack Compose + Material 3** para des
 
 ## Características principales
 
-- **Motor híbrido 100 % local:**
-  - Ruta rápida nativa en Kotlin (`OkHttp`, `NewPipeExtractor` y `MediaMuxer`) para arranque veloz en YouTube, TikTok, fotos y carruseles.
-  - Respaldo automático universal con `youtubedl-android` (`yt-dlp`, `FFmpeg`, `Aria2c`) para compatibilidad extendida y conversión MP3.
-- **Hoja modal estilo Snaptube (`DownloadOptionsBottomSheet`):**
-  - Detección automática de formato al pulsar **DESCARGAR**: bloques claros de **MÚSICA / AUDIO** (`M4A`, `MP3`), **VIDEO MP4** (`Máxima calidad`, `1080p`, `720p`, `480p`), imagen única o selector en cuadrícula para carruseles multi-media.
-- **Reproductores y visor integrados:**
-  - Reproductor de video estilo YouTube (`Media3 ExoPlayer`) con soporte de rotación horizontal y control de velocidad.
-  - Reproductor de música (`Media3`) para archivos MP3 / M4A del historial.
-  - Visor nativo de imágenes (`JPG`, `PNG`, `WEBP`, `GIF` animado) con *pinch-to-zoom* y paginador horizontal.
-- **Sesiones locales privadas (Cookies):**
-  - Inicio de sesión integrado mediante `WebView` para X/Twitter, Instagram y YouTube, guardado exclusivamente en almacenamiento privado del dispositivo (`filesDir/cookies/`) en formato Netscape (incluyendo cookies `#HttpOnly_`).
-- **Compatible con Scoped Storage (Android 10–15+):**
-  - Exportación directa a galería mediante `MediaStore` (`Movies/VideoPlus`, `Music/VideoPlus`, `Pictures/VideoPlus`) e integración con el menú nativo **Compartir → VideoPlus** (`ACTION_SEND`).
-- **Descarga en segundo plano:** `ForegroundService` con notificación persistente de progreso, velocidad, ETA y acción directa de cancelación.
+* **Motor híbrido de alta velocidad:** combina extracción y descarga nativa en Kotlin (`OkHttp`, `NewPipeExtractor` y `MediaMuxer`) para inicios rápidos en YouTube y TikTok (priorizando videos sin marca de agua), utilizando `yt-dlp` y `FFmpeg` embebidos como respaldo universal automático cuando un enlace requiere conversión o soporte avanzado.
+* **Menú interactivo al descargar:** al pegar un enlace y pulsar descargar, se despliega un selector adaptado al contenido detectado:
+  * **Videos y música:** elección directa de calidad de video (`Máxima`, `1080p`, `720p`, `480p`) o extracción de audio (`M4A`, `MP3`).
+  * **Fotos y carruseles (Instagram, X y TikTok):** vista previa en cuadrícula para seleccionar individualmente qué fotos o videos de la publicación deseas guardar.
+* **Reproductor y visor integrados:** reproduce tus descargas dentro de la app sin salir a aplicaciones externas, con soporte para múltiples formatos de video (`MP4`, `MKV`, `WEBM`), audio (`MP3`, `M4A`, `OPUS`, `WAV`) e imágenes (`JPG`, `PNG`, `WEBP`, `GIF` animados) con zoom táctil, rotación horizontal y navegación entre archivos.
+* **Historial inteligente y gestión real de almacenamiento:** organiza tus archivos con miniaturas guardadas localmente, título real, filtros por tipo (*Videos*, *Audio*, *Imágenes*), etiquetas explícitas de formato y búsqueda rápida. Al eliminar un elemento del historial, también se borra el archivo físico del almacenamiento del teléfono respetando los permisos de *Scoped Storage* (`MediaStore`).
+* **Integración con el menú Compartir:** envía enlaces directamente desde YouTube, TikTok, Instagram o X usando *Compartir → VideoPlus*.
+* **Actualizaciones integradas:** comprueba nuevas versiones publicadas en GitHub Releases, notifica cuando hay una actualización disponible y permite descargar e instalar el APK firmado desde **Ajustes** conservando tu historial y sesiones.
 
 ---
 
-## Stack técnico
+## Privacidad y uso de Cookies (100% Local)
 
-- **Lenguaje y UI:** Kotlin `2.2.10` · Jetpack Compose BOM `2026.02.01` · Material 3 · Navigation Compose `2.10.2` · Coil 3 (`3.4.0`)
-- **Reproducción multimedia:** AndroidX Media3 (`1.11.1`: `media3-exoplayer`, `media3-ui`, `media3-session`)
-- **Motor y red:** `youtubedl-android` (`0.18.1`: `library`, `ffmpeg`, `aria2c`) · `NewPipeExtractor` (`0.27.1`) · `OkHttp` (`5.5.1`)
-- **Persistencia:** DataStore Preferences (`1.3.0`) · Kotlinx Serialization (`1.9.0`)
-- **SDK:** `minSdk 24` · `compileSdk 37` · `targetSdk 37`
+Algunas plataformas como **Instagram** o **X (Twitter)** restringen el acceso a publicaciones con varias fotos, cuentas privadas que ya sigues o contenido con límite de edad si no detectan una sesión iniciada. Para resolverlo sin comprometer tu cuenta, VideoPlus incluye un inicio de sesión local opcional en **Ajustes → Cuentas y Cookies**.
 
----
+Es importante tener total claridad sobre cómo funciona:
 
-## Estructura del proyecto
-
-```text
-app/src/main/java/com/example/videoplus/
-├── core/
-│   ├── cookies/     # Gestión local de sesiones WebView y cookies Netscape (#HttpOnly_)
-│   ├── engine/      # Wrapper yt-dlp, parser de progreso, detector de plataformas y metadata
-│   │   └── fast/    # Motor rápido nativo (OkHttp, NewPipeExtractor, MediaMuxer, MultiMediaExtractor)
-│   └── theme/       # Sistema de diseño Liquid Glass (colores, tipografía, formas)
-├── data/            # Repositorio DataStore, MediaStoreManager y ThumbnailManager
-├── service/         # DownloadService (ForegroundService con notificación en vivo)
-├── ui/
-│   ├── components/  # DownloadOptionsBottomSheet, tarjetas Glass y barra flotante
-│   ├── player/      # VideoPlayerScreen, AudioPlayerSheet e ImageViewerScreen
-│   ├── screens/     # HomeScreen, HistoryScreen, SettingsScreen y CookieLoginScreen
-│   └── utils/       # MediaIntentHelper (Compartir / Reproducir)
-└── viewmodel/       # VideoPlusViewModel y estados reactivos (StateFlow)
-```
+* **No borra, modifica ni publica nada en tu cuenta:** la sesión se utiliza estrictamente en modo lectura para solicitar los enlaces de descarga de las publicaciones que tú eliges. Nunca interactúa con tus seguidores, mensajes, publicaciones ni configuraciones.
+* **Tus datos nunca salen de tu teléfono:** el inicio de sesión se realiza directamente en la página oficial de cada plataforma mediante un `WebView` local y las cookies se guardan únicamente en el almacenamiento privado de tu dispositivo. VideoPlus no tiene servidores propios, telemetría ni acceso remoto a tus credenciales.
+* **Control total en cualquier momento:** puedes usar la app sin iniciar sesión para contenido público y desconectar o eliminar tus cookies locales cuando quieras desde **Ajustes**, sin afectar tu cuenta real ni los archivos que ya descargaste.
 
 ---
 
-## Compilación y pruebas
+## Stack Técnico
 
-```bash
-# Ejecutar pruebas unitarias locales
-./gradlew :app:testDebugUnitTest
-
-# Compilar APK Debug
-./gradlew :app:assembleDebug
-
-# Compilar APK Release (sin minificación R8)
-./gradlew :app:assembleRelease
-```
-
-> **Nota sobre distribución de APK:** Los binarios APK generados (`> 100 MB` debido a librerías nativas de Python/FFmpeg/Aria2c) están excluidos del control de versiones en `.gitignore`. Para distribuir el APK compilado en GitHub, súbelo en **GitHub Releases** en lugar de versionarlo con Git.
+| Capa | Tecnologías |
+| :--- | :--- |
+| **Lenguaje e Interfaz** | Kotlin, Jetpack Compose, Material 3 (diseño *Liquid Glass*) |
+| **Motor Nativo Rápido** | `OkHttp`, `NewPipeExtractor`, Android `MediaMuxer`, extractor nativo de carruseles/imágenes |
+| **Motor Universal (Respaldo)** | `youtubedl-android` (`yt-dlp`), `FFmpeg` local |
+| **Reproducción y Visor** | AndroidX `Media3` (`ExoPlayer`), `Coil` + `coil-gif` |
+| **Almacenamiento y Sistema** | `MediaStore` (*Scoped Storage*), `Room` / `DataStore`, `WorkManager`, `FileProvider`, `Foreground Service` |
+| **CI/CD y Distribución** | GitHub Actions (compilación y firma automática de APK) + GitHub Releases API |
 
 ---
 
-Desarrollado por **[XChris-Z](https://github.com/XChris-Z)**.
+## Versiones y Descarga
+
+Las versiones se compilan, firman y publican automáticamente mediante **GitHub Releases**. Los indicadores de abajo reflejan en tiempo real la última versión disponible sin necesidad de editar este documento:
+
+[![Última Release](https://img.shields.io/github/v/release/XChris-Z/VideoPlusAndroid?style=for-the-badge&label=Versi%C3%B3n%20actual&color=8B2CF5)](https://github.com/XChris-Z/VideoPlusAndroid/releases/latest)
+[![Fecha de lanzamiento](https://img.shields.io/github/release-date/XChris-Z/VideoPlusAndroid?style=for-the-badge&label=%C3%9Altima%20actualizaci%C3%B3n&color=2563EB)](https://github.com/XChris-Z/VideoPlusAndroid/releases/latest)
+[![Estado del Build](https://img.shields.io/github/actions/workflow/status/XChris-Z/VideoPlusAndroid/release.yml?style=for-the-badge&label=Build%20APK)](https://github.com/XChris-Z/VideoPlusAndroid/actions)
+[![Total de descargas](https://img.shields.io/github/downloads/XChris-Z/VideoPlusAndroid/total?style=for-the-badge&label=Descargas&color=10B981)](https://github.com/XChris-Z/VideoPlusAndroid/releases)
+
+* **Descargar el último APK firmado:** [Ir a la última versión disponible (Latest Release)](https://github.com/XChris-Z/VideoPlusAndroid/releases/latest)
+* **Historial de versiones y notas de cambios:** [Ver todas las versiones publicadas](https://github.com/XChris-Z/VideoPlusAndroid/releases)
+* **Actualización desde la app:** si ya tienes VideoPlus instalado, recibirás una notificación cuando salga una nueva versión o podrás actualizar directamente desde **Ajustes → Buscar actualizaciones**.
+
+---
+
+<div align="center">
+Desarrollado por <strong>XChris-Z</strong>
+</div>
