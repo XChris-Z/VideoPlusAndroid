@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
@@ -78,6 +79,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.videoplus.core.theme.VideoPlusTheme
 import com.example.videoplus.data.DownloadHistoryItem
+import com.example.videoplus.ui.components.DeleteFileConfirmDialog
 import com.example.videoplus.ui.components.GlassCard
 import com.example.videoplus.ui.components.GlassPrimaryButton
 import com.example.videoplus.ui.utils.MediaIntentHelper
@@ -91,7 +93,8 @@ private val SPEED_OPTIONS = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
 fun VideoPlayerScreen(
     item: DownloadHistoryItem,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDeleteItem: (DownloadHistoryItem) -> Unit = {}
 ) {
     val colors = VideoPlusTheme.colors
     val context = LocalContext.current
@@ -106,6 +109,7 @@ fun VideoPlayerScreen(
     var interactionNonce by remember { mutableIntStateOf(0) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var showSpeedMenu by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     var isLandscapeFullscreen by remember { mutableStateOf(false) }
     var seekFeedbackText by remember { mutableStateOf<String?>(null) }
     var playbackError by remember(item.id) { mutableStateOf<String?>(null) }
@@ -361,6 +365,17 @@ fun VideoPlayerScreen(
                         modifier = Modifier.weight(1f)
                     )
 
+                    IconButton(onClick = {
+                        showDeleteConfirm = true
+                        interactionNonce++
+                    }) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Eliminar video",
+                            tint = Color(0xFFFCA5A5)
+                        )
+                    }
+
                     // Selector de velocidad
                     Box {
                         Row(
@@ -548,6 +563,18 @@ fun VideoPlayerScreen(
                     }
                 }
             }
+        }
+
+        if (showDeleteConfirm) {
+            DeleteFileConfirmDialog(
+                fileTitle = item.title,
+                onConfirmDelete = {
+                    showDeleteConfirm = false
+                    onDeleteItem(item)
+                    onClose()
+                },
+                onDismiss = { showDeleteConfirm = false }
+            )
         }
     }
 }

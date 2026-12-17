@@ -3,14 +3,22 @@ package com.example.videoplus
 import android.app.Application
 import android.os.Build
 import android.util.Log
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
+import com.example.videoplus.core.update.AppUpdateCheckWorker
+import com.example.videoplus.core.update.AppUpdateNotificationHelper
 import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +64,25 @@ class VideoPlusApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        AppUpdateNotificationHelper.ensureChannel(this)
+        schedulePeriodicAppUpdateCheck()
         initializeEngineAsync()
+    }
+
+    private fun schedulePeriodicAppUpdateCheck() {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val request = PeriodicWorkRequestBuilder<AppUpdateCheckWorker>(24, TimeUnit.HOURS)
+            .setConstraints(constraints)
+            .build()
+        runCatching {
+            WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+                UPDATE_WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                request
+            )
+        }
     }
 
     private fun initializeEngineAsync() {
@@ -86,5 +112,6 @@ class VideoPlusApplication : Application(), SingletonImageLoader.Factory {
 
     companion object {
         private const val TAG = "VideoPlusApplication"
+        private const val UPDATE_WORK_NAME = "videoplus_periodic_update_check"
     }
 }

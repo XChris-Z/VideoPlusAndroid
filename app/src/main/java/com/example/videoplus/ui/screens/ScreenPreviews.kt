@@ -132,8 +132,9 @@ private fun HistoryScreenLiquidPreview() {
                     HistoryScreen(
                         history = items,
                         onPlayItem = {},
-                        onRemoveItem = {},
-                        onClearAll = {},
+                        onDeleteItem = {},
+                        onClearListOnly = {},
+                        onClearAllWithFiles = {},
                         onNavigateToDownloader = {}
                     )
                 }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.History
@@ -63,7 +64,8 @@ enum class VideoPlusTab(
 fun VideoPlusBottomBar(
     currentTab: VideoPlusTab,
     onSelectTab: (VideoPlusTab) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showSettingsBadge: Boolean = false
 ) {
     val colors = VideoPlusTheme.colors
     val haptic = LocalHapticFeedback.current
@@ -156,12 +158,23 @@ fun VideoPlusBottomBar(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            tint = iconTint,
-                            modifier = Modifier.size(17.dp)
-                        )
+                        Box(contentAlignment = Alignment.TopEnd) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = iconTint,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            if (tab == VideoPlusTab.Settings && showSettingsBadge) {
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = 3.dp, y = (-2).dp)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.accentPrimarySoft)
+                                )
+                            }
+                        }
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall.copy(

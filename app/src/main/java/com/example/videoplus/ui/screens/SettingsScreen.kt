@@ -7,16 +7,19 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -28,17 +31,20 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Preview
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -66,6 +72,7 @@ import com.example.videoplus.core.engine.DownloadFormat
 import com.example.videoplus.core.engine.DownloadQuality
 import com.example.videoplus.core.engine.MediaPlatform
 import com.example.videoplus.core.theme.VideoPlusTheme
+import com.example.videoplus.core.update.AppUpdateState
 import com.example.videoplus.ui.components.FormatPickerBottomSheet
 import com.example.videoplus.ui.components.GlassGroupedSection
 import com.example.videoplus.ui.components.GlassPill
@@ -89,7 +96,9 @@ fun SettingsScreen(
     onDismissUpdateFeedback: () -> Unit,
     onLoginWithCookies: (MediaPlatform) -> Unit,
     onLogoutCookies: (MediaPlatform) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onCheckAppUpdates: () -> Unit = {},
+    onOpenAppUpdateSheet: () -> Unit = {}
 ) {
     val colors = VideoPlusTheme.colors
     val spacing = VideoPlusTheme.spacing
@@ -260,7 +269,16 @@ fun SettingsScreen(
             )
         }
 
-        // --- Sección 4: Acerca de VideoPlus ---
+        // --- Sección 4: Actualizaciones de VideoPlus (GitHub Releases) ---
+        GlassGroupedSection(title = "Actualizaciones") {
+            AppUpdatesSectionContent(
+                appUpdateState = uiState.appUpdateState,
+                onCheckUpdates = onCheckAppUpdates,
+                onOpenUpdateSheet = onOpenAppUpdateSheet
+            )
+        }
+
+        // --- Sección 5: Acerca de VideoPlus ---
         GlassGroupedSection(title = "Acerca de VideoPlus") {
             SettingsNavigationRow(
                 icon = Icons.Rounded.Code,
@@ -682,6 +700,161 @@ private fun EngineStatusAndUpdateRow(
 }
 
 @Composable
+private fun AppUpdatesSectionContent(
+    appUpdateState: AppUpdateState,
+    onCheckUpdates: () -> Unit,
+    onOpenUpdateSheet: () -> Unit
+) {
+    val colors = VideoPlusTheme.colors
+    val isChecking = appUpdateState is AppUpdateState.Checking
+    val isDownloading = appUpdateState is AppUpdateState.Downloading
+
+    val statusText = when (appUpdateState) {
+        AppUpdateState.Idle -> "Comprueba nuevas versiones oficiales en GitHub Releases"
+        AppUpdateState.Checking -> "Consultando última versión en GitHub..."
+        is AppUpdateState.UpToDate ->
+            "Ya tienes la última versión instalada (v${appUpdateState.currentVersion})."
+        is AppUpdateState.Available ->
+            "Nueva versión disponible: v${appUpdateState.release.versionName}"
+        is AppUpdateState.Downloading ->
+            "Descargando v${appUpdateState.release.versionName} (${appUpdateState.progressPercent.toInt()}%)"
+        is AppUpdateState.ReadyToInstall ->
+            if (appUpdateState.permissionRequired) {
+                "Activa 'Permitir desde esta fuente' para instalar v${appUpdateState.release.versionName}"
+            } else {
+                "APK v${appUpdateState.release.versionName} listo para instalar"
+            }
+        is AppUpdateState.Error -> appUpdateState.message
+    }
+
+    val statusColor = when (appUpdateState) {
+        is AppUpdateState.Available, is AppUpdateState.Downloading -> colors.accentPrimarySoft
+        is AppUpdateState.ReadyToInstall -> if (appUpdateState.permissionRequired) colors.warning else colors.success
+        is AppUpdateState.UpToDate -> colors.success
+        is AppUpdateState.Error -> colors.error
+        else -> colors.textSecondary
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SettingsIconBox(Icons.Rounded.SystemUpdate)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = "VideoPlus v${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.textPrimary
+                )
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = statusColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(enabled = !isChecking && !isDownloading, onClick = onCheckUpdates),
+                shape = RoundedCornerShape(14.dp),
+                color = colors.purpleGlassFill,
+                border = BorderStroke(1.dp, colors.purpleGlassBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isChecking) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.accentPrimarySoft
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Buscando...",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.textPrimary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = colors.accentPrimarySoft,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Buscar actualizaciones",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            val actionLabel = when (appUpdateState) {
+                is AppUpdateState.ReadyToInstall -> "Instalar"
+                is AppUpdateState.Downloading -> "Progreso"
+                is AppUpdateState.Available -> "Ver v${appUpdateState.release.versionName}"
+                else -> null
+            }
+            if (actionLabel != null) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenUpdateSheet),
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.successSurface,
+                    border = BorderStroke(1.dp, colors.successBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.InstallMobile,
+                            contentDescription = null,
+                            tint = colors.success,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = actionLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.textPrimary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun LiquidChangelogDialog(onDismiss: () -> Unit) {
     val colors = VideoPlusTheme.colors
     AlertDialog(
@@ -708,9 +881,39 @@ private fun LiquidChangelogDialog(onDismiss: () -> Unit) {
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "v1.3.3 · Hoja estilo Snaptube unificada y Cookies #HttpOnly_",
+                        text = "v1.4.1 · Instagram JSON recursivo, Notificación de updates y Borrado real",
                         style = VideoPlusTheme.hudTypography.telemetryValue,
                         color = colors.accentPrimarySoft
+                    )
+                    Text(
+                        text = "• Extractor de Instagram con detección de redirecciones a login, validación JSON, lectura de <script type=\"application/json\" data-sjs> y buscador recursivo de carousel_media / edge_sidecar_to_children.\n• Notificación real del sistema y revisión periódica cada 24h con WorkManager al detectar nueva release en GitHub + banner descartable en Inicio.\n• Borrado real de archivos del teléfono en Historial y visores usando MediaStore.createDeleteRequest / RecoverableSecurityException y confirmación explícita.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textBody
+                    )
+                }
+
+                HorizontalDivider(thickness = 0.7.dp, color = colors.glassDivider)
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "v1.4.0 · Actualizaciones nativas vía GitHub Releases",
+                        style = VideoPlusTheme.hudTypography.telemetryValue,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = "• Nuevo gestor AppUpdateManager conectado a GitHub Releases (XChris-Z/VideoPlusAndroid) con comparación estricta SemVer.\n• Descarga directa del APK con progreso fluido en vivo, limpieza de caché previa e instalación segura vía FileProvider (compatible con HyperOS / Android 8–15+).\n• Comprobación silenciosa al iniciar con aviso discreto en Ajustes y hoja modal de novedades.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textBody
+                    )
+                }
+
+                HorizontalDivider(thickness = 0.7.dp, color = colors.glassDivider)
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "v1.3.3 · Hoja estilo Snaptube unificada y Cookies #HttpOnly_",
+                        style = VideoPlusTheme.hudTypography.telemetryValue,
+                        color = colors.textPrimary
                     )
                     Text(
                         text = "• Al pulsar Descargar o Cambiar en Inicio siempre se abre la hoja modal estilo Snaptube adaptada al enlace (calidades Audio/Video, imagen única o carrusel multi-media).\n• Soporte completo para cookies #HttpOnly_ (sessionid de Instagram y auth_token de X) en Netscape + CookieManager en vivo.\n• Extractor de Instagram con seguimiento de redirecciones, BigInteger para shortcodeToMediaId, 4 endpoints ordenados y diagnóstico explícito sin saltarse el menú en silencio.",

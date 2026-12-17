@@ -55,6 +55,7 @@ import coil3.request.ImageRequest
 import com.example.videoplus.core.engine.PlatformDetector
 import com.example.videoplus.core.theme.VideoPlusTheme
 import com.example.videoplus.data.DownloadHistoryItem
+import com.example.videoplus.ui.components.DeleteFileConfirmDialog
 import com.example.videoplus.ui.components.GlassPill
 import com.example.videoplus.ui.components.GlassTone
 import com.example.videoplus.ui.utils.MediaIntentHelper
@@ -69,7 +70,7 @@ import java.io.File
 fun ImageViewerScreen(
     initialItem: DownloadHistoryItem,
     imagePlaylist: List<DownloadHistoryItem>,
-    onDeleteItem: (String) -> Unit,
+    onDeleteItem: (DownloadHistoryItem) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -91,6 +92,7 @@ fun ImageViewerScreen(
     val pagerState = rememberPagerState(initialPage = initialPage) { items.size }
     var overlayVisible by remember { mutableStateOf(true) }
     var currentPageZoomed by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val activeItem = items.getOrElse(pagerState.currentPage) { initialItem }
     val activeFormatBadge = remember(activeItem) {
@@ -290,10 +292,7 @@ fun ImageViewerScreen(
                             .padding(horizontal = 18.dp, vertical = 10.dp)
                             .pointerInput(activeItem.id) {
                                 detectTapGestures {
-                                    onDeleteItem(activeItem.id)
-                                    if (items.size <= 1) {
-                                        onClose()
-                                    }
+                                    showDeleteConfirm = true
                                 }
                             },
                         verticalAlignment = Alignment.CenterVertically,
@@ -313,6 +312,20 @@ fun ImageViewerScreen(
                     }
                 }
             }
+        }
+
+        if (showDeleteConfirm) {
+            DeleteFileConfirmDialog(
+                fileTitle = activeItem.title,
+                onConfirmDelete = {
+                    showDeleteConfirm = false
+                    onDeleteItem(activeItem)
+                    if (items.size <= 1) {
+                        onClose()
+                    }
+                },
+                onDismiss = { showDeleteConfirm = false }
+            )
         }
     }
 }

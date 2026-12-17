@@ -14,6 +14,7 @@ import com.example.videoplus.core.engine.DownloadQuality
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -64,6 +65,7 @@ class VideoPlusRepository private constructor(context: Context) {
             val wifiOnly = prefs[KEY_WIFI_ONLY] ?: false
             val autoUpdate = prefs[KEY_AUTO_UPDATE_ENGINE] ?: true
             val lastAutoUpdateMs = prefs[KEY_LAST_AUTO_UPDATE_MS] ?: 0L
+            val lastNotifiedAppVer = prefs[KEY_LAST_NOTIFIED_APP_VERSION]
 
             val format = runCatching { DownloadFormat.valueOf(formatName) }
                 .getOrDefault(DownloadFormat.VIDEO)
@@ -77,7 +79,8 @@ class VideoPlusRepository private constructor(context: Context) {
                 lastQuality = quality,
                 wifiOnlyDownloads = wifiOnly,
                 autoUpdateEngine = autoUpdate,
-                lastEngineAutoUpdateMs = lastAutoUpdateMs
+                lastEngineAutoUpdateMs = lastAutoUpdateMs,
+                lastNotifiedAppVersion = lastNotifiedAppVer
             )
         }
 
@@ -191,6 +194,21 @@ class VideoPlusRepository private constructor(context: Context) {
         }
     }
 
+    suspend fun getLastNotifiedAppVersion(): String? {
+        return dataStore.data
+            .catch { exception ->
+                if (exception is IOException) emit(emptyPreferences()) else throw exception
+            }
+            .firstOrNull()
+            ?.get(KEY_LAST_NOTIFIED_APP_VERSION)
+    }
+
+    suspend fun setLastNotifiedAppVersion(version: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_LAST_NOTIFIED_APP_VERSION] = version
+        }
+    }
+
     suspend fun getTempCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
         calculateDirectorySize(appContext.cacheDir)
     }
@@ -224,6 +242,7 @@ class VideoPlusRepository private constructor(context: Context) {
         private val KEY_WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         private val KEY_AUTO_UPDATE_ENGINE = booleanPreferencesKey("auto_update_engine")
         private val KEY_LAST_AUTO_UPDATE_MS = longPreferencesKey("last_engine_auto_update_ms")
+        private val KEY_LAST_NOTIFIED_APP_VERSION = stringPreferencesKey("last_notified_app_version")
         private const val MAX_HISTORY_ITEMS = 100
 
         @Volatile

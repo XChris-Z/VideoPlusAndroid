@@ -93,4 +93,85 @@ class MultiMediaAndCookieTest {
         assertEquals("https://cdn.example.com/video_1080.mp4", second.downloadUrl)
         assertEquals("https://cdn.example.com/video_thumb.jpg", second.thumbnailUrl)
     }
+
+    @Test
+    fun parseInstagramHtmlScripts_recursivelyExtractsCarouselMediaFromDataSjsScript() {
+        val sampleHtml = """
+            <!doctype html>
+            <html>
+              <head><title>Instagram</title></head>
+              <body>
+                <script type="application/json" data-sjs>{"require":[["ScheduledServerJS","handle",null,[{"viewer":{"id":"1"}}]]]}</script>
+                <script type="application/json" data-sjs>
+                  {
+                    "require": [
+                      [
+                        "RelayPrefetchedStreamCache",
+                        "next",
+                        [],
+                        [
+                          {
+                            "result": {
+                              "data": {
+                                "xdt_api__v1__media__shortcode__web_info": {
+                                  "items": [
+                                    {
+                                      "pk": "350001",
+                                      "caption": { "text": "Carrusel HTML data-sjs" },
+                                      "user": { "username": "xchris_z", "full_name": "XChris-Z" },
+                                      "carousel_media": [
+                                        {
+                                          "pk": "101",
+                                          "media_type": 1,
+                                          "image_versions2": {
+                                            "candidates": [
+                                              { "width": 1080, "height": 1350, "url": "https://cdn.example.com/html_foto1.jpg" }
+                                            ]
+                                          }
+                                        },
+                                        {
+                                          "pk": "102",
+                                          "media_type": 2,
+                                          "video_duration": 18.0,
+                                          "image_versions2": {
+                                            "candidates": [
+                                              { "width": 1080, "height": 1920, "url": "https://cdn.example.com/html_vid_thumb.jpg" }
+                                            ]
+                                          },
+                                          "video_versions": [
+                                            { "width": 1080, "height": 1920, "url": "https://cdn.example.com/html_vid2.mp4" }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      ]
+                    ]
+                  }
+                </script>
+              </body>
+            </html>
+        """.trimIndent()
+
+        val result = MultiMediaExtractor.parseInstagramHtmlScripts(
+            sourceUrl = "https://www.instagram.com/p/Dg_0Cb7FDRl/",
+            html = sampleHtml,
+            cookieHeader = "sessionid=abc; csrftoken=xyz"
+        )
+
+        assertNotNull(result)
+        val nonNull = result!!
+        assertEquals("Carrusel HTML data-sjs", nonNull.title)
+        assertEquals("XChris-Z", nonNull.author)
+        assertEquals(2, nonNull.items.size)
+        assertEquals(MediaItemType.IMAGE, nonNull.items[0].type)
+        assertEquals("https://cdn.example.com/html_foto1.jpg", nonNull.items[0].downloadUrl)
+        assertEquals(MediaItemType.VIDEO, nonNull.items[1].type)
+        assertEquals("https://cdn.example.com/html_vid2.mp4", nonNull.items[1].downloadUrl)
+    }
 }

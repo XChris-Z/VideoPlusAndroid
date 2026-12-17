@@ -66,6 +66,8 @@ import com.example.videoplus.core.engine.MediaPlatform
 import com.example.videoplus.core.engine.PlatformDetector
 import com.example.videoplus.core.theme.VideoPlusTheme
 import com.example.videoplus.data.DownloadHistoryItem
+import com.example.videoplus.ui.components.ClearHistoryConfirmDialog
+import com.example.videoplus.ui.components.DeleteFileConfirmDialog
 import com.example.videoplus.ui.components.GlassCard
 import com.example.videoplus.ui.components.GlassPill
 import com.example.videoplus.ui.components.GlassTone
@@ -85,8 +87,9 @@ private enum class HistoryFilter(val label: String) {
 fun HistoryScreen(
     history: List<DownloadHistoryItem>,
     onPlayItem: (DownloadHistoryItem) -> Unit,
-    onRemoveItem: (String) -> Unit,
-    onClearAll: () -> Unit,
+    onDeleteItem: (DownloadHistoryItem) -> Unit,
+    onClearListOnly: () -> Unit,
+    onClearAllWithFiles: () -> Unit,
     onNavigateToDownloader: () -> Unit,
     modifier: Modifier = Modifier,
     onEnsureItemHydrated: (DownloadHistoryItem) -> Unit = {}
@@ -97,6 +100,8 @@ fun HistoryScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(HistoryFilter.ALL) }
+    var itemPendingDelete by remember { mutableStateOf<DownloadHistoryItem?>(null) }
+    var showClearDialog by remember { mutableStateOf(false) }
 
     val filteredHistory = remember(history, searchQuery, activeFilter) {
         history.filter { item ->
@@ -148,7 +153,7 @@ fun HistoryScreen(
             }
 
             if (history.isNotEmpty()) {
-                TextButton(onClick = onClearAll) {
+                TextButton(onClick = { showClearDialog = true }) {
                     Text(
                         text = "Vaciar",
                         style = MaterialTheme.typography.labelLarge,
@@ -332,12 +337,38 @@ fun HistoryScreen(
                                 item.title
                             )
                         },
-                        onDelete = { onRemoveItem(item.id) },
+                        onDelete = { itemPendingDelete = item },
                         onEnsureItemHydrated = onEnsureItemHydrated
                     )
                 }
             }
         }
+    }
+
+    itemPendingDelete?.let { target ->
+        DeleteFileConfirmDialog(
+            fileTitle = target.title,
+            onConfirmDelete = {
+                itemPendingDelete = null
+                onDeleteItem(target)
+            },
+            onDismiss = { itemPendingDelete = null }
+        )
+    }
+
+    if (showClearDialog) {
+        ClearHistoryConfirmDialog(
+            itemCount = history.size,
+            onKeepFilesClearList = {
+                showClearDialog = false
+                onClearListOnly()
+            },
+            onDeleteFilesAndList = {
+                showClearDialog = false
+                onClearAllWithFiles()
+            },
+            onDismiss = { showClearDialog = false }
+        )
     }
 }
 

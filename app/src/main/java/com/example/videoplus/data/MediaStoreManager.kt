@@ -1,13 +1,17 @@
 package com.example.videoplus.data
 
+import android.app.RecoverableSecurityException
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
+import android.content.IntentSender
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -21,6 +25,12 @@ data class ExportedMedia(
     val fileSizeBytes: Long,
     val mimeType: String
 )
+
+sealed interface MediaDeleteResult {
+    data object Deleted : MediaDeleteResult
+    data class RecoverablePermissionRequired(val intentSender: IntentSender) : MediaDeleteResult
+    data class Error(val message: String) : MediaDeleteResult
+}
 
 /**
  * Exporta archivos descargados en caché interna hacia la galería pública del dispositivo
@@ -245,6 +255,87 @@ class MediaStoreManager(context: Context) {
             if (!next.exists()) return next
             counter++
         }
+    }
+
+    suspend fun deleteMediaItem(contentUri: String): MediaDeleteResult = withContext(Dispatchers.IO) {
+        deleteMediaItems(listOf(contentUri))
+    }
+
+    suspend fun deleteMediaItems(contentUris: List<String>): MediaDeleteResult = withContext(Dispatchers.IO) {
+        if (contentUris.isEmpty()) return@withContext MediaDeleteResult.Deleted
+
+        val resolver = appContext.contentResolver
+        val pendingPermissionUris = mutableListOf<Uri>()
+        var api29IntentSender: IntentSender? = null
+        var firstError: String? = null
+
+        contentUris.distinct().forEach { rawUri ->
+            val trimmed = rawUri.trim()
+            if (trimmed.isEmpty()) return@forEach
+
+            if (trimmed.startsWith("/")) {
+                runCatching { File(trimmed).delete() }
+                return@forEach
+            }
+
+            val parsed = runCatching { trimmed.toUri() }.getOrNull() ?: return@forEach
+            if (parsed.scheme == ContentResolver.SCHEME_FILE) {
+                parsed.path?.let { path -> runCatching { File(path).delete() } }
+                return@forEach
+            }
+
+            try {
+                val deletedRows = resolver.delete(parsed, null, null)
+                if (deletedRows <= 0 && contentUriExists(resolver, parsed)) {
+                    pendingPermissionUris.add(parsed)
+                }
+            } catch (sec: SecurityException) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    pendingPermissionUris.add(parsed)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    sec is RecoverableSecurityException
+                ) {
+                    if (api29IntentSender == null) {
+                        api29IntentSender = sec.userAction.actionIntent.intentSender
+                    }
+                } else {
+                    firstError = "El sistema denegó el permiso para borrar el archivo."
+                }
+            } catch (err: Exception) {
+                if (contentUriExists(resolver, parsed)) {
+                    firstError = err.localizedMessage ?: "No se pudo eliminar el archivo."
+                }
+            }
+        }
+
+        if (pendingPermissionUris.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return@withContext try {
+                val pendingIntent = MediaStore.createDeleteRequest(resolver, pendingPermissionUris)
+                MediaDeleteResult.RecoverablePermissionRequired(pendingIntent.intentSender)
+            } catch (err: Exception) {
+                MediaDeleteResult.Error(
+                    err.localizedMessage ?: "No se pudo solicitar permiso para eliminar el archivo."
+                )
+            }
+        }
+
+        if (api29IntentSender != null) {
+            return@withContext MediaDeleteResult.RecoverablePermissionRequired(api29IntentSender)
+        }
+
+        if (firstError != null) {
+            return@withContext MediaDeleteResult.Error(firstError)
+        }
+
+        MediaDeleteResult.Deleted
+    }
+
+    private fun contentUriExists(resolver: ContentResolver, uri: Uri): Boolean {
+        return runCatching {
+            resolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { cursor ->
+                cursor.count > 0
+            } ?: false
+        }.getOrDefault(false)
     }
 
     private fun sanitizeFileName(rawName: String): String {

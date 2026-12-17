@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -96,6 +97,7 @@ import com.example.videoplus.core.engine.MediaPlatform
 import com.example.videoplus.core.engine.PlatformDetector
 import com.example.videoplus.core.engine.SelectableMediaItem
 import com.example.videoplus.core.theme.VideoPlusTheme
+import com.example.videoplus.core.update.AppUpdateState
 import com.example.videoplus.data.DownloadHistoryItem
 import com.example.videoplus.ui.components.GlassCard
 import com.example.videoplus.ui.components.GlassDangerButton
@@ -126,7 +128,9 @@ fun HomeScreen(
     onToggleCarouselItem: (String) -> Unit = {},
     onSelectAllCarousel: () -> Unit = {},
     onClearCarousel: () -> Unit = {},
-    onToggleIncludeCarouselAudio: (Boolean) -> Unit = {}
+    onToggleIncludeCarouselAudio: (Boolean) -> Unit = {},
+    onOpenUpdateSheet: () -> Unit = {},
+    onDismissUpdateBanner: (String) -> Unit = {}
 ) {
     val colors = VideoPlusTheme.colors
     val spacing = VideoPlusTheme.spacing
@@ -154,6 +158,48 @@ fun HomeScreen(
             engineStatusLabel = engineLabel,
             engineStatusTone = engineTone
         )
+
+        val bannerRelease = (uiState.appUpdateState as? AppUpdateState.Available)?.release
+            ?: (uiState.appUpdateState as? AppUpdateState.ReadyToInstall)?.release
+        if (bannerRelease != null && uiState.updateBannerDismissedForVersion != bannerRelease.versionName) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.purpleGlassFill)
+                    .border(0.9.dp, colors.purpleGlassBorder, RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenUpdateSheet)
+                    .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SystemUpdate,
+                    contentDescription = null,
+                    tint = colors.accentPrimarySoft,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "VideoPlus v${bannerRelease.versionName} disponible · Actualizar",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = { onDismissUpdateBanner(bannerRelease.versionName) },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Ocultar aviso",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
 
         // --- Zona principal del enlace ---
         UrlGlassInputCard(

@@ -9,4 +9,7 @@
     <cache-path
         name="cache_downloads"
         path="downloads" />
+    <cache-path
+        name="apk_updates"
+        path="updates/" />
 </paths>

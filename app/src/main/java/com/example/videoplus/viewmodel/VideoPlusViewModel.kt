@@ -1,8 +1,10 @@
 package com.example.videoplus.viewmodel
 
 import android.app.Application
+import android.content.IntentSender
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.videoplus.EngineInitState
@@ -23,7 +25,13 @@ import com.example.videoplus.core.engine.MultiMediaOutcome
 import com.example.videoplus.core.engine.PlatformDetector
 import com.example.videoplus.core.engine.SelectableMediaItem
 import com.example.videoplus.core.engine.fast.HybridDownloadCoordinator
+import com.example.videoplus.core.update.AppUpdateManager
+import com.example.videoplus.core.update.AppUpdateNotificationHelper
+import com.example.videoplus.core.update.AppUpdateRelease
+import com.example.videoplus.core.update.AppUpdateState
 import com.example.videoplus.data.DownloadHistoryItem
+import com.example.videoplus.data.MediaDeleteResult
+import com.example.videoplus.data.MediaStoreManager
 import com.example.videoplus.data.ThumbnailManager
 import com.example.videoplus.data.UserPreferences
 import com.example.videoplus.data.VideoPlusRepository
@@ -39,6 +47,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 sealed interface PreviewState {
     data object None : PreviewState
@@ -90,7 +99,11 @@ data class VideoPlusUiState(
     val pendingCarouselPicker: MultiMediaExtractionResult? = null,
     val showDownloadOptionsSheet: Boolean = false,
     val optionsSheetOpenedForDownload: Boolean = true,
-    val mediaExtractionError: MultiMediaOutcome.RequiresLogin? = null
+    val mediaExtractionError: MultiMediaOutcome.RequiresLogin? = null,
+    val appUpdateState: AppUpdateState = AppUpdateState.Idle,
+    val hasAvailableAppUpdate: Boolean = false,
+    val showAppUpdateSheet: Boolean = false,
+    val updateBannerDismissedForVersion: String? = null
 ) {
     val hasValidUrl: Boolean
         get() = extractedUrl != null
@@ -123,9 +136,23 @@ class VideoPlusViewModel(application: Application) : AndroidViewModel(applicatio
     private val repository = VideoPlusRepository.getInstance(application)
     private val cookieStore = CookieStoreManager.getInstance(application)
     private val thumbnailManager = ThumbnailManager(application)
+    private val mediaStoreManager = MediaStoreManager(application)
+    private val appUpdateManager = AppUpdateManager(application)
 
     private val _uiState = MutableStateFlow(VideoPlusUiState())
     val uiState: StateFlow<VideoPlusUiState> = _uiState.asStateFlow()
+
+    private val _pendingDeleteRequest = MutableStateFlow<IntentSender?>(null)
+    val pendingDeleteRequest: StateFlow<IntentSender?> = _pendingDeleteRequest.asStateFlow()
+
+    private val _deleteFeedbackMessage = MutableStateFlow<String?>(null)
+    val deleteFeedbackMessage: StateFlow<String?> = _deleteFeedbackMessage.asStateFlow()
+
+    private sealed interface PendingDeletionAction {
+        data class Single(val item: DownloadHistoryItem) : PendingDeletionAction
+        data class Batch(val items: List<DownloadHistoryItem>) : PendingDeletionAction
+    }
+    private var pendingDeletionAction: PendingDeletionAction? = null
 
     private var previewJob: Job? = null
     private var shareMetadataJob: Job? = null
@@ -140,7 +167,9 @@ class VideoPlusViewModel(application: Application) : AndroidViewModel(applicatio
         observeRepository()
         observeCookieSessions()
         observeServiceDownloads()
+        observeAppUpdates()
         refreshTempCacheSize()
+        launchSilentAppUpdateCheck()
     }
 
     private fun observeEngineInit() {
@@ -1201,16 +1230,94 @@ class VideoPlusViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun removeHistoryItem(id: String) {
+    fun deleteHistoryItem(item: DownloadHistoryItem) {
         viewModelScope.launch {
-            repository.removeHistoryItem(id)
+            when (val res = mediaStoreManager.deleteMediaItem(item.contentUri)) {
+                MediaDeleteResult.Deleted -> {
+                    repository.removeHistoryItem(item.id)
+                    _deleteFeedbackMessage.value = "Archivo eliminado del teléfono"
+                }
+                is MediaDeleteResult.RecoverablePermissionRequired -> {
+                    pendingDeletionAction = PendingDeletionAction.Single(item)
+                    _pendingDeleteRequest.value = res.intentSender
+                }
+                is MediaDeleteResult.Error -> {
+                    _deleteFeedbackMessage.value = res.message
+                }
+            }
         }
     }
 
-    fun clearHistory() {
+    fun clearHistoryListOnly() {
         viewModelScope.launch {
             repository.clearHistory()
+            _deleteFeedbackMessage.value = "Lista del historial limpiada"
         }
+    }
+
+    fun clearHistoryAndDeleteFiles() {
+        val snapshot = _uiState.value.history
+        if (snapshot.isEmpty()) return
+        viewModelScope.launch {
+            when (val res = mediaStoreManager.deleteMediaItems(snapshot.map { it.contentUri })) {
+                MediaDeleteResult.Deleted -> {
+                    repository.clearHistory()
+                    _deleteFeedbackMessage.value = "Archivos e historial eliminados del teléfono"
+                }
+                is MediaDeleteResult.RecoverablePermissionRequired -> {
+                    pendingDeletionAction = PendingDeletionAction.Batch(snapshot)
+                    _pendingDeleteRequest.value = res.intentSender
+                }
+                is MediaDeleteResult.Error -> {
+                    _deleteFeedbackMessage.value = res.message
+                }
+            }
+        }
+    }
+
+    fun onScopedDeletePermissionResult(granted: Boolean) {
+        _pendingDeleteRequest.value = null
+        val action = pendingDeletionAction
+        pendingDeletionAction = null
+        if (!granted || action == null) {
+            if (!granted) {
+                _deleteFeedbackMessage.value = "Permiso denegado; el archivo no se eliminó"
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            when (action) {
+                is PendingDeletionAction.Single -> {
+                    repository.removeHistoryItem(action.item.id)
+                    _deleteFeedbackMessage.value = "Archivo eliminado del teléfono"
+                }
+                is PendingDeletionAction.Batch -> {
+                    if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+                        when (val next = mediaStoreManager.deleteMediaItems(action.items.map { it.contentUri })) {
+                            MediaDeleteResult.Deleted -> {
+                                repository.clearHistory()
+                                _deleteFeedbackMessage.value = "Archivos e historial eliminados del teléfono"
+                            }
+                            is MediaDeleteResult.RecoverablePermissionRequired -> {
+                                pendingDeletionAction = action
+                                _pendingDeleteRequest.value = next.intentSender
+                            }
+                            is MediaDeleteResult.Error -> {
+                                _deleteFeedbackMessage.value = next.message
+                            }
+                        }
+                    } else {
+                        repository.clearHistory()
+                        _deleteFeedbackMessage.value = "Archivos e historial eliminados del teléfono"
+                    }
+                }
+            }
+        }
+    }
+
+    fun consumeDeleteFeedback() {
+        _deleteFeedbackMessage.value = null
     }
 
     fun setAutoDownloadOnShare(enabled: Boolean) {
@@ -1309,6 +1416,75 @@ class VideoPlusViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun dismissEngineUpdateFeedback() {
         _uiState.update { it.copy(engineUpdateState = EngineUpdateUiState.Idle) }
+    }
+
+    private fun observeAppUpdates() {
+        viewModelScope.launch {
+            appUpdateManager.updateState.collect { updateState ->
+                _uiState.update { it.copy(appUpdateState = updateState) }
+            }
+        }
+        viewModelScope.launch {
+            appUpdateManager.hasAvailableUpdate.collect { hasUpdate ->
+                _uiState.update { it.copy(hasAvailableAppUpdate = hasUpdate) }
+            }
+        }
+    }
+
+    private fun launchSilentAppUpdateCheck() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = appUpdateManager.checkForUpdates(silent = true)
+            if (result is AppUpdateState.Available) {
+                AppUpdateNotificationHelper.notifyIfNewVersion(app, result.release)
+            }
+        }
+    }
+
+    fun dismissUpdateBanner(versionName: String) {
+        _uiState.update { it.copy(updateBannerDismissedForVersion = versionName) }
+    }
+
+    fun checkForAppUpdates() {
+        if (_uiState.value.appUpdateState is AppUpdateState.Checking ||
+            _uiState.value.appUpdateState is AppUpdateState.Downloading
+        ) {
+            _uiState.update { it.copy(showAppUpdateSheet = true) }
+            return
+        }
+        viewModelScope.launch {
+            val result = appUpdateManager.checkForUpdates(silent = false)
+            if (result is AppUpdateState.Available || result is AppUpdateState.ReadyToInstall) {
+                _uiState.update { it.copy(showAppUpdateSheet = true) }
+            }
+        }
+    }
+
+    fun openAppUpdateSheet() {
+        _uiState.update { it.copy(showAppUpdateSheet = true) }
+    }
+
+    fun dismissAppUpdateSheet() {
+        _uiState.update { it.copy(showAppUpdateSheet = false) }
+    }
+
+    fun downloadAppUpdate(release: AppUpdateRelease) {
+        appUpdateManager.startDownload(release)
+    }
+
+    fun cancelAppUpdateDownload() {
+        appUpdateManager.cancelDownload()
+    }
+
+    fun installDownloadedAppUpdate(apkFile: File, release: AppUpdateRelease) {
+        appUpdateManager.launchInstaller(apkFile, release)
+    }
+
+    fun openUnknownSourcesSettings() {
+        appUpdateManager.openUnknownSourcesSettings()
+    }
+
+    fun onAppResumed() {
+        appUpdateManager.retryPendingInstallIfPermitted()
     }
 
     fun ensureHistoryItemHydrated(item: DownloadHistoryItem) {

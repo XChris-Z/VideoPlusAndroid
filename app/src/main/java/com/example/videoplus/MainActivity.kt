@@ -1,6 +1,7 @@
 package com.example.videoplus
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -11,6 +12,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
@@ -33,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +51,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -59,11 +65,14 @@ import com.example.videoplus.core.engine.MediaPlatform
 import com.example.videoplus.core.engine.PlatformDetector
 import com.example.videoplus.core.theme.CanvasOled
 import com.example.videoplus.core.theme.VideoPlusTheme
+import com.example.videoplus.core.update.AppUpdateNotificationHelper
+import com.example.videoplus.core.update.AppUpdateState
 import com.example.videoplus.data.DownloadHistoryItem
 import com.example.videoplus.ui.components.DownloadOptionsBottomSheet
 import com.example.videoplus.ui.components.GlassPill
 import com.example.videoplus.ui.components.GlassTone
 import com.example.videoplus.ui.components.LiquidGlassBackground
+import com.example.videoplus.ui.components.UpdateAvailableSheet
 import com.example.videoplus.ui.components.VideoPlusBottomBar
 import com.example.videoplus.ui.components.VideoPlusLogoMark
 import com.example.videoplus.ui.components.VideoPlusTab
@@ -87,6 +96,8 @@ class MainActivity : ComponentActivity() {
     private val viewModel: VideoPlusViewModel by viewModels()
     private val pendingShareText = MutableStateFlow<String?>(null)
     private val pendingShareFlow: StateFlow<String?> = pendingShareText.asStateFlow()
+    private val pendingOpenUpdateSheet = MutableStateFlow(false)
+    private val pendingOpenUpdateFlow: StateFlow<Boolean> = pendingOpenUpdateSheet.asStateFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
@@ -104,6 +115,9 @@ class MainActivity : ComponentActivity() {
 
         if (savedInstanceState == null) {
             extractSharedText(intent)?.let { pendingShareText.value = it }
+            if (shouldOpenUpdateSheet(intent)) {
+                pendingOpenUpdateSheet.value = true
+            }
         }
 
         setContent {
@@ -111,7 +125,9 @@ class MainActivity : ComponentActivity() {
                 VideoPlusApp(
                     viewModel = viewModel,
                     pendingShareFlow = pendingShareFlow,
-                    onConsumeShare = { pendingShareText.value = null }
+                    pendingOpenUpdateFlow = pendingOpenUpdateFlow,
+                    onConsumeShare = { pendingShareText.value = null },
+                    onConsumeOpenUpdate = { pendingOpenUpdateSheet.value = false }
                 )
             }
         }
@@ -121,6 +137,9 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         extractSharedText(intent)?.let { pendingShareText.value = it }
+        if (shouldOpenUpdateSheet(intent)) {
+            pendingOpenUpdateSheet.value = true
+        }
     }
 
     private fun extractSharedText(intent: Intent?): String? {
@@ -128,16 +147,25 @@ class MainActivity : ComponentActivity() {
         if (intent.type?.startsWith("text/") != true) return null
         return intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
     }
+
+    private fun shouldOpenUpdateSheet(intent: Intent?): Boolean {
+        return intent?.getBooleanExtra(AppUpdateNotificationHelper.EXTRA_OPEN_UPDATE_SHEET, false) == true
+    }
 }
 
 @Composable
 private fun VideoPlusApp(
     viewModel: VideoPlusViewModel,
     pendingShareFlow: StateFlow<String?>,
-    onConsumeShare: () -> Unit
+    pendingOpenUpdateFlow: StateFlow<Boolean>,
+    onConsumeShare: () -> Unit,
+    onConsumeOpenUpdate: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val pendingShare by pendingShareFlow.collectAsStateWithLifecycle()
+    val pendingOpenUpdate by pendingOpenUpdateFlow.collectAsStateWithLifecycle()
+    val pendingDeleteIntentSender by viewModel.pendingDeleteRequest.collectAsStateWithLifecycle()
+    val deleteFeedback by viewModel.deleteFeedbackMessage.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -214,6 +242,61 @@ private fun VideoPlusApp(
         }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val updatePermissionNotice =
+        (uiState.appUpdateState as? AppUpdateState.ReadyToInstall)?.permissionRequired == true
+    LaunchedEffect(updatePermissionNotice) {
+        if (updatePermissionNotice) {
+            Toast.makeText(
+                context,
+                "Activa 'Permitir desde esta fuente' para instalar la actualización",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    val scopedDeleteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onScopedDeletePermissionResult(result.resultCode == Activity.RESULT_OK)
+    }
+
+    LaunchedEffect(pendingDeleteIntentSender) {
+        val sender = pendingDeleteIntentSender ?: return@LaunchedEffect
+        scopedDeleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+    }
+
+    LaunchedEffect(deleteFeedback) {
+        val msg = deleteFeedback ?: return@LaunchedEffect
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        viewModel.consumeDeleteFeedback()
+    }
+
+    LaunchedEffect(pendingOpenUpdate) {
+        if (!pendingOpenUpdate) return@LaunchedEffect
+        showEntranceSplash = false
+        viewModel.openAppUpdateSheet()
+        if (uiState.appUpdateState !is AppUpdateState.Available &&
+            uiState.appUpdateState !is AppUpdateState.Downloading &&
+            uiState.appUpdateState !is AppUpdateState.ReadyToInstall
+        ) {
+            viewModel.checkForAppUpdates()
+        }
+        onConsumeOpenUpdate()
+    }
+
     LaunchedEffect(pendingShare) {
         val shared = pendingShare ?: return@LaunchedEffect
         navigateToTab(VideoPlusTab.Downloader)
@@ -236,7 +319,8 @@ private fun VideoPlusApp(
                 ) {
                     VideoPlusBottomBar(
                         currentTab = currentTab,
-                        onSelectTab = navigateToTab
+                        onSelectTab = navigateToTab,
+                        showSettingsBadge = uiState.hasAvailableAppUpdate
                     )
                 }
             }
@@ -263,7 +347,9 @@ private fun VideoPlusApp(
                             onToggleCarouselItem = viewModel::toggleCarouselItem,
                             onSelectAllCarousel = viewModel::selectAllCarouselItems,
                             onClearCarousel = viewModel::clearCarouselSelection,
-                            onToggleIncludeCarouselAudio = viewModel::toggleIncludeCarouselAudio
+                            onToggleIncludeCarouselAudio = viewModel::toggleIncludeCarouselAudio,
+                            onOpenUpdateSheet = viewModel::openAppUpdateSheet,
+                            onDismissUpdateBanner = viewModel::dismissUpdateBanner
                         )
                     }
 
@@ -271,8 +357,9 @@ private fun VideoPlusApp(
                         HistoryScreen(
                             history = uiState.history,
                             onPlayItem = openMediaPlayer,
-                            onRemoveItem = viewModel::removeHistoryItem,
-                            onClearAll = viewModel::clearHistory,
+                            onDeleteItem = viewModel::deleteHistoryItem,
+                            onClearListOnly = viewModel::clearHistoryListOnly,
+                            onClearAllWithFiles = viewModel::clearHistoryAndDeleteFiles,
                             onNavigateToDownloader = { navigateToTab(VideoPlusTab.Downloader) },
                             onEnsureItemHydrated = viewModel::ensureHistoryItemHydrated
                         )
@@ -290,7 +377,9 @@ private fun VideoPlusApp(
                             onUpdateEngine = viewModel::updateYtDlpEngine,
                             onDismissUpdateFeedback = viewModel::dismissEngineUpdateFeedback,
                             onLoginWithCookies = { platform -> activeCookiePlatform = platform },
-                            onLogoutCookies = viewModel::clearCookieSession
+                            onLogoutCookies = viewModel::clearCookieSession,
+                            onCheckAppUpdates = viewModel::checkForAppUpdates,
+                            onOpenAppUpdateSheet = viewModel::openAppUpdateSheet
                         )
                     }
                 }
@@ -313,7 +402,8 @@ private fun VideoPlusApp(
         playingVideoItem?.let { videoItem ->
             VideoPlayerScreen(
                 item = videoItem,
-                onClose = { playingVideoItem = null }
+                onClose = { playingVideoItem = null },
+                onDeleteItem = viewModel::deleteHistoryItem
             )
         }
 
@@ -325,7 +415,7 @@ private fun VideoPlusApp(
             ImageViewerScreen(
                 initialItem = imageItem,
                 imagePlaylist = imageList,
-                onDeleteItem = viewModel::removeHistoryItem,
+                onDeleteItem = viewModel::deleteHistoryItem,
                 onClose = { viewingImageItem = null }
             )
         }
@@ -381,6 +471,19 @@ private fun VideoPlusApp(
                     }
                 },
                 onDismiss = viewModel::dismissDownloadOptions
+            )
+        }
+
+        // Hoja modal de actualización desde GitHub Releases
+        if (uiState.showAppUpdateSheet) {
+            UpdateAvailableSheet(
+                updateState = uiState.appUpdateState,
+                onDownloadAndInstall = viewModel::downloadAppUpdate,
+                onCancelDownload = viewModel::cancelAppUpdateDownload,
+                onInstallNow = viewModel::installDownloadedAppUpdate,
+                onOpenPermissionSettings = viewModel::openUnknownSourcesSettings,
+                onRetryCheck = viewModel::checkForAppUpdates,
+                onDismiss = viewModel::dismissAppUpdateSheet
             )
         }
 

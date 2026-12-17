@@ -31,5 +31,6 @@ data class UserPreferences(
     val lastQuality: DownloadQuality = DownloadQuality.MAX,
     val wifiOnlyDownloads: Boolean = false,
     val autoUpdateEngine: Boolean = true,
-    val lastEngineAutoUpdateMs: Long = 0L
+    val lastEngineAutoUpdateMs: Long = 0L,
+    val lastNotifiedAppVersion: String? = null
 )

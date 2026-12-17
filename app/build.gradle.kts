@@ -14,8 +14,8 @@ android {
         applicationId = "com.example.videoplus"
         minSdk = 24
         targetSdk = 37
-        versionCode = 9
-        versionName = "1.3.3"
+        versionCode = 11
+        versionName = "1.4.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -133,6 +133,7 @@ dependencies {
     // Motor Híbrido Nativo (OkHttp + NewPipeExtractor para YouTube/TikTok)
     implementation(libs.okhttp)
     implementation(libs.newpipe.extractor)
+    implementation(libs.androidx.work.runtime.ktx)
     coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
 
     testImplementation(libs.junit)

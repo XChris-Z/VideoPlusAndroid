@@ -66,6 +66,11 @@ class MultiMediaExtractor(
         .followSslRedirects(true)
         .build()
 
+    private val noRedirectClient = quickClient.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
     suspend fun extract(rawUrl: String): MultiMediaOutcome = withContext(Dispatchers.IO) {
         val url = PlatformDetector.extractUrl(rawUrl) ?: return@withContext MultiMediaOutcome.NotMultiMedia
         val platform = PlatformDetector.detectPlatform(url)
@@ -580,135 +585,173 @@ class MultiMediaExtractor(
         val mediaIdStr = if (mediaId > BigInteger.ZERO) mediaId.toString() else null
         val cookiesMap = cookieHeader?.let(::parseCookieHeaderMap).orEmpty()
         val csrf = cookiesMap["csrftoken"].orEmpty()
+        val hasSessionId = !cookiesMap["sessionid"].isNullOrBlank()
+        val hasCsrf = csrf.isNotBlank()
+        val cookieDiag = "sessionid=${if (hasSessionId) "SÍ" else "NO"}, csrftoken=${if (hasCsrf) "SÍ" else "NO"}"
         var lastStatusCode = 0
         var sawAuthRequired = false
+        var diagnosticReason: String? = null
 
-        // Intento 1: https://www.instagram.com/api/v1/media/{mediaId}/info/
+        val webAjaxHeaders = buildMap {
+            put("User-Agent", MOBILE_UA)
+            put("Accept", "*/*")
+            put("Referer", "https://www.instagram.com/$kind/$shortcode/")
+            put("X-IG-App-ID", IG_APP_ID)
+            put("X-ASBD-ID", "129477")
+            put("X-IG-WWW-Claim", "0")
+            put("X-Requested-With", "XMLHttpRequest")
+            put("Sec-Fetch-Site", "same-origin")
+            put("Sec-Fetch-Mode", "cors")
+            put("Sec-Fetch-Dest", "empty")
+            if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
+            if (csrf.isNotBlank()) put("X-CSRFToken", csrf)
+        }
+
+        // Intento 1: API Web con followRedirects(false) y validación estricta de JSON
         if (mediaIdStr != null) {
             val webInfoUrl = "https://www.instagram.com/api/v1/media/$mediaIdStr/info/"
             val res1 = httpGetWithStatus(
                 url = webInfoUrl,
-                extraHeaders = buildMap {
-                    put("User-Agent", MOBILE_UA)
-                    put("Referer", "https://www.instagram.com/$kind/$shortcode/")
-                    put("X-IG-App-ID", IG_APP_ID)
-                    put("X-Requested-With", "XMLHttpRequest")
-                    if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
-                    if (csrf.isNotBlank()) put("X-CSRFToken", csrf)
-                }
+                extraHeaders = webAjaxHeaders,
+                followRedirects = false
             )
             lastStatusCode = res1.statusCode
-            Log.i(TAG, "[Instagram 1] www.instagram.com/api/v1/media/$mediaIdStr/info/ -> HTTP ${res1.statusCode}")
-            if (res1.statusCode == 401 || res1.statusCode == 403 ||
-                res1.rawErrorBody?.contains("login_required", ignoreCase = true) == true
-            ) {
-                sawAuthRequired = true
-            }
-            if (!res1.body.isNullOrBlank()) {
-                parseInstagramApiItemsJson(resolvedUrl, res1.body, cookieHeader)?.let { result ->
-                    return resolveInstagramOutcome(result)
+            Log.i(TAG, "[Instagram 1] /api/v1/media/$mediaIdStr/info/ -> HTTP ${res1.statusCode} (${res1.contentType ?: "sin CT"})")
+            when {
+                res1.isLoginRedirect || res1.statusCode == 401 || res1.statusCode == 403 -> {
+                    sawAuthRequired = true
+                    diagnosticReason = "Sesión de Instagram expirada o cookie faltante (HTTP ${res1.statusCode}; $cookieDiag)"
+                }
+                res1.isLoginHtml -> {
+                    sawAuthRequired = true
+                    diagnosticReason = "Instagram devolvió HTML de login; $cookieDiag"
+                }
+                !res1.body.isNullOrBlank() && res1.isJsonResponse -> {
+                    parseInstagramRecursiveJson(resolvedUrl, res1.body, cookieHeader)?.let { result ->
+                        return resolveInstagramOutcome(result)
+                    }
+                    diagnosticReason = "API Web JSON sin medios detectables ($cookieDiag)"
+                }
+                res1.statusCode == 200 -> {
+                    diagnosticReason = "API Web devolvió ${res1.contentType ?: "HTML"} en lugar de JSON ($cookieDiag)"
                 }
             }
         }
 
-        // Intento 2: https://i.instagram.com/api/v1/media/{mediaId}/info/ (Android app UA)
+        // Intento 2: HTML autenticado del post con bloques <script type="application/json" data-sjs>
+        val postPageUrl = "https://www.instagram.com/$kind/$shortcode/"
+        val htmlRes = httpGetWithStatus(
+            url = postPageUrl,
+            extraHeaders = buildMap {
+                put("User-Agent", MOBILE_UA)
+                put("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                put("Referer", "https://www.instagram.com/")
+                if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
+            },
+            followRedirects = true
+        )
+        if (htmlRes.statusCode != 0) lastStatusCode = htmlRes.statusCode
+        Log.i(TAG, "[Instagram 2] HTML /$kind/$shortcode/ -> HTTP ${htmlRes.statusCode} (${htmlRes.finalUrl})")
+        if (htmlRes.isLoginRedirect) {
+            sawAuthRequired = true
+            diagnosticReason = "Instagram redirigió a /accounts/login/; $cookieDiag"
+        } else if (!htmlRes.body.isNullOrBlank()) {
+            parseInstagramHtmlScripts(resolvedUrl, htmlRes.body, cookieHeader)?.let { result ->
+                return resolveInstagramOutcome(result)
+            }
+            if (htmlRes.isLoginHtml) {
+                sawAuthRequired = true
+                diagnosticReason = "Instagram devolvió HTML de login; $cookieDiag"
+            } else {
+                diagnosticReason = "No se halló JSON de medios en el HTML del post ($cookieDiag)"
+            }
+        }
+
+        // Intento 3: API móvil (i.instagram.com) con followRedirects(false)
         if (mediaIdStr != null) {
             val mobileInfoUrl = "https://i.instagram.com/api/v1/media/$mediaIdStr/info/"
-            val res2 = httpGetWithStatus(
+            val res3 = httpGetWithStatus(
                 url = mobileInfoUrl,
                 extraHeaders = buildMap {
                     put("User-Agent", IG_ANDROID_UA)
+                    put("Accept", "*/*")
                     put("Referer", "https://www.instagram.com/$kind/$shortcode/")
                     put("X-IG-App-ID", IG_APP_ID)
                     if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
                     if (csrf.isNotBlank()) put("X-CSRFToken", csrf)
-                }
+                },
+                followRedirects = false
             )
-            if (res2.statusCode != 0) lastStatusCode = res2.statusCode
-            Log.i(TAG, "[Instagram 2] i.instagram.com/api/v1/media/$mediaIdStr/info/ -> HTTP ${res2.statusCode}")
-            if (res2.statusCode == 401 || res2.statusCode == 403 ||
-                res2.rawErrorBody?.contains("login_required", ignoreCase = true) == true
-            ) {
-                sawAuthRequired = true
-            }
-            if (!res2.body.isNullOrBlank()) {
-                parseInstagramApiItemsJson(resolvedUrl, res2.body, cookieHeader)?.let { result ->
-                    return resolveInstagramOutcome(result)
+            if (res3.statusCode != 0) lastStatusCode = res3.statusCode
+            Log.i(TAG, "[Instagram 3] i.instagram.com -> HTTP ${res3.statusCode} (${res3.contentType ?: "sin CT"})")
+            when {
+                res3.isLoginRedirect || res3.statusCode == 401 || res3.statusCode == 403 ||
+                    res3.rawErrorBody?.contains("login_required", ignoreCase = true) == true -> {
+                    sawAuthRequired = true
+                    diagnosticReason = "Sesión de Instagram expirada o cookie faltante (i.instagram HTTP ${res3.statusCode}; $cookieDiag)"
+                }
+                res3.isLoginHtml -> {
+                    sawAuthRequired = true
+                    diagnosticReason = "Instagram devolvió HTML de login; $cookieDiag"
+                }
+                !res3.body.isNullOrBlank() && res3.isJsonResponse -> {
+                    parseInstagramRecursiveJson(resolvedUrl, res3.body, cookieHeader)?.let { result ->
+                        return resolveInstagramOutcome(result)
+                    }
                 }
             }
         }
 
-        // Intento 3: https://www.instagram.com/p/{shortcode}/?__a=1&__d=dis
-        val a1Url = "https://www.instagram.com/p/$shortcode/?__a=1&__d=dis"
-        val res3 = httpGetWithStatus(
-            url = a1Url,
-            extraHeaders = buildMap {
-                put("User-Agent", MOBILE_UA)
-                put("Referer", "https://www.instagram.com/$kind/$shortcode/")
-                put("X-IG-App-ID", IG_APP_ID)
-                put("X-Requested-With", "XMLHttpRequest")
-                if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
-                if (csrf.isNotBlank()) put("X-CSRFToken", csrf)
-            }
-        )
-        if (res3.statusCode != 0) lastStatusCode = res3.statusCode
-        Log.i(TAG, "[Instagram 3] /p/$shortcode/?__a=1&__d=dis -> HTTP ${res3.statusCode}")
-        if (res3.statusCode == 401 || res3.statusCode == 403 ||
-            res3.rawErrorBody?.contains("login_required", ignoreCase = true) == true
-        ) {
-            sawAuthRequired = true
-        }
-        if (!res3.body.isNullOrBlank()) {
-            parseInstagramApiItemsJson(resolvedUrl, res3.body, cookieHeader)?.let { result ->
-                return resolveInstagramOutcome(result)
-            }
-            parseInstagramShortcodeMediaJson(resolvedUrl, res3.body, cookieHeader)?.let { result ->
-                return resolveInstagramOutcome(result)
-            }
-        }
-
-        // Intento 4: https://www.instagram.com/p/{shortcode}/embed/captioned/
+        // Intento 4: Embed público /p/{shortcode}/embed/captioned/ (gql_data / edge_sidecar_to_children)
         val embedRes = httpGetWithStatus(
             url = "https://www.instagram.com/p/$shortcode/embed/captioned/",
             extraHeaders = buildMap {
                 put("User-Agent", MOBILE_UA)
+                put("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 put("Referer", "https://www.instagram.com/")
                 if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
-            }
+            },
+            followRedirects = true
         )
         if (embedRes.statusCode != 0) lastStatusCode = embedRes.statusCode
         Log.i(TAG, "[Instagram 4] /p/$shortcode/embed/captioned/ -> HTTP ${embedRes.statusCode}")
-        if (embedRes.statusCode == 401 || embedRes.statusCode == 403 ||
-            embedRes.finalUrl.contains("/accounts/login")
-        ) {
+        if (embedRes.isLoginRedirect || embedRes.statusCode == 401 || embedRes.statusCode == 403) {
             sawAuthRequired = true
         }
         val embedHtml = embedRes.body
         if (!embedHtml.isNullOrBlank()) {
-            parseInstagramEmbedHtml(resolvedUrl, embedHtml, cookieHeader)?.let { result ->
+            val normalizedEmbed = embedHtml
+                .replace("""\/""", "/")
+                .replace("""\u0026""", "&")
+            parseInstagramEmbedHtml(resolvedUrl, normalizedEmbed, cookieHeader)?.let { result ->
                 return resolveInstagramOutcome(result)
             }
-            if ((embedHtml.contains("login_and_signup_page", ignoreCase = true) ||
-                    embedHtml.contains("accounts/login", ignoreCase = true)) &&
-                !embedHtml.contains("EmbeddedMediaImage")
+            if ((normalizedEmbed.contains("login_and_signup_page", ignoreCase = true) ||
+                    normalizedEmbed.contains("accounts/login", ignoreCase = true)) &&
+                !normalizedEmbed.contains("EmbeddedMediaImage")
             ) {
                 sawAuthRequired = true
+                if (diagnosticReason == null) {
+                    diagnosticReason = "Instagram devolvió HTML de login en embed; $cookieDiag"
+                }
             }
         }
 
-        val httpDiag = if (lastStatusCode > 0) "HTTP $lastStatusCode" else "sin respuesta"
+        val httpDiag = if (lastStatusCode > 0 && lastStatusCode != 200) "HTTP $lastStatusCode" else cookieDiag
         val message = when {
-            cookieHeader.isNullOrBlank() ->
+            cookieHeader.isNullOrBlank() && diagnosticReason == null ->
                 "Sin sesión de Instagram ($httpDiag). Inicia sesión en Ajustes -> Cuentas y Cookies para listar fotos y videos."
+            !diagnosticReason.isNullOrBlank() ->
+                diagnosticReason
             sawAuthRequired ->
-                "No se pudieron listar las fotos ($httpDiag / sesión expirada). Revisa tu sesión en Ajustes."
+                "Sesión de Instagram expirada o cookie faltante ($httpDiag). Revisa tu sesión en Ajustes."
             else ->
-                "No se pudieron listar las fotos/videos de Instagram ($httpDiag)."
+                "No se halló JSON de medios en Instagram ($httpDiag)."
         }
         return MultiMediaOutcome.RequiresLogin(
             platform = MediaPlatform.INSTAGRAM,
             message = message,
-            isAuthIssue = cookieHeader.isNullOrBlank() || sawAuthRequired
+            isAuthIssue = !hasSessionId || sawAuthRequired
         )
     }
 
@@ -722,103 +765,27 @@ class MultiMediaExtractor(
         return MultiMediaOutcome.Success(result, treatAsSingleVideo = false)
     }
 
-    private fun parseInstagramShortcodeMediaJson(
-        sourceUrl: String,
-        rawJson: String,
-        cookieHeader: String?
-    ): MultiMediaExtractionResult? {
-        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
-        val media = root.optJSONObject("data")?.optJSONObject("xdt_shortcode_media")
-            ?: root.optJSONObject("graphql")?.optJSONObject("shortcode_media")
-            ?: root.optJSONObject("shortcode_media")
-            ?: return null
-
-        val owner = media.optJSONObject("owner")
-        val author = owner?.optString("full_name")?.trim()?.ifEmpty { null }
-            ?: owner?.optString("username")?.trim()?.ifEmpty { null }
-            ?: "Instagram"
-        val caption = media.optJSONObject("edge_media_to_caption")
-            ?.optJSONArray("edges")
-            ?.optJSONObject(0)
-            ?.optJSONObject("node")
-            ?.optString("text")
-            ?.trim()
-            .orEmpty()
-        val title = caption.ifEmpty { "Publicación de $author" }
-
-        val items = mutableListOf<SelectableMediaItem>()
-        val sidecar = media.optJSONObject("edge_sidecar_to_children")?.optJSONArray("edges")
-        if (sidecar != null && sidecar.length() > 0) {
-            for (i in 0 until sidecar.length()) {
-                val node = sidecar.optJSONObject(i)?.optJSONObject("node") ?: continue
-                extractShortcodeMediaNode(node, i, title, author, cookieHeader)?.let { items.add(it) }
-            }
-        } else {
-            extractShortcodeMediaNode(media, 0, title, author, cookieHeader)?.let { items.add(it) }
-        }
-
-        if (items.isEmpty()) return null
-        return MultiMediaExtractionResult(
-            sourceUrl = sourceUrl,
-            platform = MediaPlatform.INSTAGRAM,
-            title = title,
-            author = author,
-            items = items
-        )
-    }
-
-    private fun extractShortcodeMediaNode(
-        node: JSONObject,
-        index: Int,
-        title: String,
-        author: String,
-        cookieHeader: String?
-    ): SelectableMediaItem? {
-        val isVideo = node.optBoolean("is_video", false)
-        val videoUrl = node.optString("video_url").trim().takeIf { it.startsWith("http") }
-        val displayUrl = node.optString("display_url").trim().takeIf { it.startsWith("http") }
-
-        return if (isVideo && videoUrl != null) {
-            val durSec = node.optDouble("video_duration", 0.0).toInt()
-            SelectableMediaItem(
-                id = "ig_sc_vid_$index",
-                type = MediaItemType.VIDEO,
-                downloadUrl = videoUrl,
-                thumbnailUrl = displayUrl,
-                mimeType = "video/mp4",
-                durationLabel = if (durSec > 0) PlatformDetector.formatDuration(durSec) else null,
-                title = title,
-                author = author,
-                platform = MediaPlatform.INSTAGRAM,
-                cookieHeader = cookieHeader
-            )
-        } else if (displayUrl != null) {
-            SelectableMediaItem(
-                id = "ig_sc_img_$index",
-                type = MediaItemType.IMAGE,
-                downloadUrl = displayUrl,
-                thumbnailUrl = displayUrl,
-                mimeType = guessImageMimeFromUrl(displayUrl),
-                title = title,
-                author = author,
-                platform = MediaPlatform.INSTAGRAM,
-                cookieHeader = cookieHeader
-            )
-        } else {
-            null
-        }
-    }
-
     private fun parseInstagramEmbedHtml(
         sourceUrl: String,
         html: String,
         cookieHeader: String?
     ): MultiMediaExtractionResult? {
+        // 0. Buscar bloques JSON incrustados (<script type="application/json"> / gql_data) recursivamente
+        parseInstagramHtmlScripts(sourceUrl, html, cookieHeader)?.let { return it }
+
+        val gqlIdx = html.indexOf("\"gql_data\"")
+        if (gqlIdx >= 0) {
+            val braceStart = html.indexOf('{', gqlIdx)
+            extractBalancedJsonObject(html, braceStart)?.let { subJson ->
+                parseInstagramRecursiveJson(sourceUrl, subJson, cookieHeader)?.let { return it }
+            }
+        }
+
         // 1. Buscar JSON embebido context / shortcode_media dentro del embed HTML
         val jsonBlockMatch = IG_EMBED_CONTEXT_REGEX.find(html)
         if (jsonBlockMatch != null) {
             val escapedOrRaw = jsonBlockMatch.groupValues[1]
-            parseInstagramShortcodeMediaJson(sourceUrl, escapedOrRaw, cookieHeader)?.let { return it }
+            parseInstagramRecursiveJson(sourceUrl, escapedOrRaw, cookieHeader)?.let { return it }
         }
 
         val shortcodeIdx = html.indexOf("\"shortcode_media\"")
@@ -826,7 +793,7 @@ class MultiMediaExtractor(
             val braceStart = html.indexOf('{', shortcodeIdx)
             extractBalancedJsonObject(html, braceStart)?.let { subJson ->
                 val wrapped = """{"shortcode_media":$subJson}"""
-                parseInstagramShortcodeMediaJson(sourceUrl, wrapped, cookieHeader)?.let { return it }
+                parseInstagramRecursiveJson(sourceUrl, wrapped, cookieHeader)?.let { return it }
             }
         }
 
@@ -997,12 +964,44 @@ class MultiMediaExtractor(
         val statusCode: Int,
         val finalUrl: String,
         val body: String?,
-        val rawErrorBody: String? = null
-    )
+        val rawErrorBody: String? = null,
+        val contentType: String? = null,
+        val locationHeader: String? = null
+    ) {
+        val isJsonResponse: Boolean
+            get() {
+                val ct = contentType?.lowercase(Locale.ROOT).orEmpty()
+                val trimmed = body?.trimStart().orEmpty()
+                return ct.contains("application/json") ||
+                    ct.contains("text/javascript") ||
+                    trimmed.startsWith("{") ||
+                    trimmed.startsWith("[")
+            }
+
+        val isLoginRedirect: Boolean
+            get() {
+                val loc = locationHeader?.lowercase(Locale.ROOT).orEmpty()
+                val fin = finalUrl.lowercase(Locale.ROOT)
+                return (statusCode in 300..399 && loc.contains("/accounts/login")) ||
+                    fin.contains("/accounts/login")
+            }
+
+        val isLoginHtml: Boolean
+            get() {
+                val trimmed = body?.trimStart().orEmpty()
+                val ct = contentType?.lowercase(Locale.ROOT).orEmpty()
+                val looksHtml = ct.contains("text/html") || trimmed.startsWith("<")
+                if (!looksHtml) return false
+                return trimmed.contains("accounts/login", ignoreCase = true) ||
+                    trimmed.contains("login_and_signup_page", ignoreCase = true) ||
+                    trimmed.contains("\"login_required\"", ignoreCase = true)
+            }
+    }
 
     private fun httpGetWithStatus(
         url: String,
-        extraHeaders: Map<String, String> = emptyMap()
+        extraHeaders: Map<String, String> = emptyMap(),
+        followRedirects: Boolean = true
     ): HttpTextResponse {
         val req = Request.Builder()
             .url(url)
@@ -1014,14 +1013,17 @@ class MultiMediaExtractor(
                 extraHeaders.forEach { (k, v) -> header(k, v) }
             }
             .build()
+        val clientToUse = if (followRedirects) quickClient else noRedirectClient
         return runCatching {
-            quickClient.newCall(req).execute().use { res ->
+            clientToUse.newCall(req).execute().use { res ->
                 val rawBody = runCatching { res.body.string() }.getOrNull()
                 HttpTextResponse(
                     statusCode = res.code,
                     finalUrl = res.request.url.toString(),
                     body = if (res.isSuccessful) rawBody else null,
-                    rawErrorBody = if (!res.isSuccessful) rawBody else null
+                    rawErrorBody = if (!res.isSuccessful) rawBody else null,
+                    contentType = res.header("Content-Type"),
+                    locationHeader = res.header("Location")
                 )
             }
         }.onFailure { err ->
@@ -1245,6 +1247,12 @@ class MultiMediaExtractor(
                 RegexOption.IGNORE_CASE
             )
         }
+        private val IG_SCRIPT_JSON_REGEX by lazy {
+            Regex(
+                """<script\b[^>]*type=["']application/json["'][^>]*>(.*?)</script>""",
+                setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+            )
+        }
         private val TIKTOK_UNIVERSAL_REGEX by lazy {
             Regex(
                 """<script[^>]+id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>(.*?)</script>""",
@@ -1269,39 +1277,294 @@ class MultiMediaExtractor(
             return id
         }
 
-        fun parseInstagramApiItemsJson(
+        /**
+         * Extrae todos los bloques `<script type="application/json"...>` del HTML de Instagram
+         * y ejecuta búsqueda recursiva en cada uno, eligiendo el bloque con más elementos de media.
+         */
+        fun parseInstagramHtmlScripts(
+            sourceUrl: String,
+            html: String,
+            cookieHeader: String? = null
+        ): MultiMediaExtractionResult? {
+            val candidates = mutableListOf<MultiMediaExtractionResult>()
+            IG_SCRIPT_JSON_REGEX.findAll(html).forEach { match ->
+                val scriptContent = match.groupValues.getOrNull(1)?.trim().orEmpty()
+                if (scriptContent.isNotEmpty()) {
+                    parseInstagramRecursiveJson(sourceUrl, scriptContent, cookieHeader)?.let { parsed ->
+                        candidates.add(parsed)
+                    }
+                }
+            }
+            return candidates.maxByOrNull { it.items.size }
+        }
+
+        /**
+         * Buscador recursivo robusto sobre cualquier JSON de Instagram (`carousel_media`,
+         * `xdt_api__v1__media__shortcode__web_info`, `edge_sidecar_to_children` o `shortcode_media`).
+         */
+        fun parseInstagramRecursiveJson(
             sourceUrl: String,
             rawJson: String,
             cookieHeader: String? = null
         ): MultiMediaExtractionResult? {
-            val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
-            val itemObj = root.optJSONArray("items")?.optJSONObject(0) ?: return null
-            val caption = itemObj.optJSONObject("caption")?.optString("text")?.trim().orEmpty()
-            val userObj = itemObj.optJSONObject("user")
-            val author = userObj?.optString("full_name")?.trim()?.ifEmpty { null }
-                ?: userObj?.optString("username")?.trim()?.ifEmpty { null }
-                ?: "Instagram"
-            val title = caption.ifEmpty { "Publicación de $author" }
-
-            val items = mutableListOf<SelectableMediaItem>()
-            val carousel = itemObj.optJSONArray("carousel_media")
-            if (carousel != null && carousel.length() > 0) {
-                for (i in 0 until carousel.length()) {
-                    val media = carousel.optJSONObject(i) ?: continue
-                    extractIgApiMediaEntry(media, i, title, author, cookieHeader)?.let { items.add(it) }
-                }
-            } else {
-                extractIgApiMediaEntry(itemObj, 0, title, author, cookieHeader)?.let { items.add(it) }
+            val trimmed = rawJson.trimStart()
+            val rootAny: Any = when {
+                trimmed.startsWith("{") -> runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+                trimmed.startsWith("[") -> runCatching { JSONArray(trimmed) }.getOrNull() ?: return null
+                else -> return null
             }
 
+            val items = mutableListOf<SelectableMediaItem>()
+            val seenKeys = mutableSetOf<String>()
+            val metaHolder = arrayOfNulls<String>(2) // [0]=title, [1]=author
+
+            collectInstagramMediaRecursive(
+                node = rootAny,
+                inheritedTitle = null,
+                inheritedAuthor = null,
+                cookieHeader = cookieHeader,
+                outItems = items,
+                seenKeys = seenKeys,
+                metaHolder = metaHolder
+            )
+
             if (items.isEmpty()) return null
+            val finalAuthor = metaHolder[1] ?: "Instagram"
+            val finalTitle = metaHolder[0] ?: "Publicación de $finalAuthor"
             return MultiMediaExtractionResult(
                 sourceUrl = sourceUrl,
                 platform = MediaPlatform.INSTAGRAM,
-                title = title,
-                author = author,
-                items = items
+                title = finalTitle,
+                author = finalAuthor,
+                items = items.mapIndexed { idx, item ->
+                    item.copy(
+                        id = "${item.id}_$idx",
+                        title = item.title ?: finalTitle,
+                        author = item.author ?: finalAuthor
+                    )
+                }
             )
+        }
+
+        private fun collectInstagramMediaRecursive(
+            node: Any?,
+            inheritedTitle: String?,
+            inheritedAuthor: String?,
+            cookieHeader: String?,
+            outItems: MutableList<SelectableMediaItem>,
+            seenKeys: MutableSet<String>,
+            metaHolder: Array<String?>
+        ) {
+            when (node) {
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        collectInstagramMediaRecursive(
+                            node.opt(i),
+                            inheritedTitle,
+                            inheritedAuthor,
+                            cookieHeader,
+                            outItems,
+                            seenKeys,
+                            metaHolder
+                        )
+                    }
+                }
+
+                is JSONObject -> {
+                    val localAuthor = extractIgAuthorFromObject(node) ?: inheritedAuthor
+                    val localTitle = extractIgTitleFromObject(node) ?: inheritedTitle
+                    if (metaHolder[1] == null && localAuthor != null) metaHolder[1] = localAuthor
+                    if (metaHolder[0] == null && localTitle != null) metaHolder[0] = localTitle
+
+                    val effectiveAuthor = localAuthor ?: "Instagram"
+                    val effectiveTitle = localTitle ?: "Publicación de $effectiveAuthor"
+
+                    // 1. carousel_media (API v1 / Relay xdt_api__v1__media__shortcode__web_info)
+                    val carousel = node.optJSONArray("carousel_media")
+                    if (carousel != null && carousel.length() > 0) {
+                        for (i in 0 until carousel.length()) {
+                            val entry = carousel.optJSONObject(i) ?: continue
+                            extractIgApiMediaEntry(
+                                media = entry,
+                                index = outItems.size,
+                                title = effectiveTitle,
+                                author = effectiveAuthor,
+                                cookieHeader = cookieHeader
+                            )?.let { item ->
+                                val key = entry.optString("pk").takeIf { it.isNotBlank() }
+                                    ?: entry.optString("id").takeIf { it.isNotBlank() }
+                                    ?: item.downloadUrl
+                                if (seenKeys.add(key)) {
+                                    outItems.add(item)
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. edge_sidecar_to_children (GraphQL / embed)
+                    val sidecar = node.optJSONObject("edge_sidecar_to_children")?.optJSONArray("edges")
+                    if (sidecar != null && sidecar.length() > 0) {
+                        for (i in 0 until sidecar.length()) {
+                            val childNode = sidecar.optJSONObject(i)?.optJSONObject("node") ?: continue
+                            extractIgSidecarNodeStatic(
+                                node = childNode,
+                                index = outItems.size,
+                                title = effectiveTitle,
+                                author = effectiveAuthor,
+                                cookieHeader = cookieHeader
+                            )?.let { item ->
+                                val key = childNode.optString("id").takeIf { it.isNotBlank() } ?: item.downloadUrl
+                                if (seenKeys.add(key)) {
+                                    outItems.add(item)
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. items array (API v1 / web_info sin carousel_media o con múltiples entradas)
+                    val itemsArr = node.optJSONArray("items")
+                    if (itemsArr != null && itemsArr.length() > 0) {
+                        for (i in 0 until itemsArr.length()) {
+                            val itemObj = itemsArr.optJSONObject(i) ?: continue
+                            val itemAuthor = extractIgAuthorFromObject(itemObj) ?: effectiveAuthor
+                            val itemTitle = extractIgTitleFromObject(itemObj) ?: effectiveTitle
+                            if (metaHolder[1] == null && itemAuthor != "Instagram") metaHolder[1] = itemAuthor
+                            if (metaHolder[0] == null && !itemTitle.startsWith("Publicación de ")) metaHolder[0] = itemTitle
+
+                            val innerCarousel = itemObj.optJSONArray("carousel_media")
+                            if (innerCarousel != null && innerCarousel.length() > 0) {
+                                collectInstagramMediaRecursive(
+                                    itemObj,
+                                    itemTitle,
+                                    itemAuthor,
+                                    cookieHeader,
+                                    outItems,
+                                    seenKeys,
+                                    metaHolder
+                                )
+                            } else {
+                                extractIgApiMediaEntry(
+                                    media = itemObj,
+                                    index = outItems.size,
+                                    title = itemTitle,
+                                    author = itemAuthor,
+                                    cookieHeader = cookieHeader
+                                )?.let { entry ->
+                                    val key = itemObj.optString("pk").takeIf { it.isNotBlank() }
+                                        ?: itemObj.optString("id").takeIf { it.isNotBlank() }
+                                        ?: entry.downloadUrl
+                                    if (seenKeys.add(key)) {
+                                        outItems.add(entry)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Recurse into remaining fields
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        if (key == "carousel_media" || key == "edge_sidecar_to_children" || key == "items") {
+                            continue
+                        }
+                        val child = node.opt(key)
+                        if (child is JSONObject || child is JSONArray) {
+                            collectInstagramMediaRecursive(
+                                child,
+                                localTitle,
+                                localAuthor,
+                                cookieHeader,
+                                outItems,
+                                seenKeys,
+                                metaHolder
+                            )
+                        }
+                    }
+
+                    // 5. Fallback para nodo único shortcode_media sin sidecar
+                    if (outItems.isEmpty() && (node.has("display_url") || node.has("video_url"))) {
+                        extractIgSidecarNodeStatic(
+                            node = node,
+                            index = 0,
+                            title = effectiveTitle,
+                            author = effectiveAuthor,
+                            cookieHeader = cookieHeader
+                        )?.let { single ->
+                            val key = node.optString("id").takeIf { it.isNotBlank() } ?: single.downloadUrl
+                            if (seenKeys.add(key)) {
+                                outItems.add(single)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun extractIgAuthorFromObject(obj: JSONObject): String? {
+            val userObj = obj.optJSONObject("user") ?: obj.optJSONObject("owner")
+            return userObj?.optString("full_name")?.trim()?.ifEmpty { null }
+                ?: userObj?.optString("username")?.trim()?.ifEmpty { null }
+        }
+
+        private fun extractIgTitleFromObject(obj: JSONObject): String? {
+            val apiCaption = obj.optJSONObject("caption")?.optString("text")?.trim()?.ifEmpty { null }
+            if (apiCaption != null) return apiCaption
+            return obj.optJSONObject("edge_media_to_caption")
+                ?.optJSONArray("edges")
+                ?.optJSONObject(0)
+                ?.optJSONObject("node")
+                ?.optString("text")
+                ?.trim()
+                ?.ifEmpty { null }
+        }
+
+        fun parseInstagramApiItemsJson(
+            sourceUrl: String,
+            rawJson: String,
+            cookieHeader: String? = null
+        ): MultiMediaExtractionResult? = parseInstagramRecursiveJson(sourceUrl, rawJson, cookieHeader)
+
+        private fun extractIgSidecarNodeStatic(
+            node: JSONObject,
+            index: Int,
+            title: String,
+            author: String,
+            cookieHeader: String?
+        ): SelectableMediaItem? {
+            val isVideo = node.optBoolean("is_video", false)
+            val videoUrl = node.optString("video_url").trim().takeIf { it.startsWith("http") }
+            val displayUrl = node.optString("display_url").trim().takeIf { it.startsWith("http") }
+
+            return if (isVideo && videoUrl != null) {
+                val durSec = node.optDouble("video_duration", 0.0).toInt()
+                SelectableMediaItem(
+                    id = "ig_sc_vid_$index",
+                    type = MediaItemType.VIDEO,
+                    downloadUrl = videoUrl,
+                    thumbnailUrl = displayUrl,
+                    mimeType = "video/mp4",
+                    durationLabel = if (durSec > 0) PlatformDetector.formatDuration(durSec) else null,
+                    title = title,
+                    author = author,
+                    platform = MediaPlatform.INSTAGRAM,
+                    cookieHeader = cookieHeader
+                )
+            } else if (displayUrl != null) {
+                SelectableMediaItem(
+                    id = "ig_sc_img_$index",
+                    type = MediaItemType.IMAGE,
+                    downloadUrl = displayUrl,
+                    thumbnailUrl = displayUrl,
+                    mimeType = guessImageMimeFromUrl(displayUrl),
+                    title = title,
+                    author = author,
+                    platform = MediaPlatform.INSTAGRAM,
+                    cookieHeader = cookieHeader
+                )
+            } else {
+                null
+            }
         }
 
         private fun extractIgApiMediaEntry(
