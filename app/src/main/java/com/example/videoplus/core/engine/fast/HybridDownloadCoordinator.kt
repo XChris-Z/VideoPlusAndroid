@@ -36,7 +36,7 @@ class HybridDownloadCoordinator(context: Context) {
     private val universalEngine = VideoPlusEngine(appContext)
     private val fastMetadataFetcher = FastMetadataFetcher()
     private val nativeDownloader = NativeStreamDownloader()
-    private val fastYouTubeExtractor = FastYouTubeExtractor(nativeDownloader)
+    private val fastYouTubeExtractor = FastYouTubeExtractor(appContext, nativeDownloader)
     private val fastTikTokExtractor = FastTikTokExtractor(nativeDownloader)
     private val multiMediaExtractor = MultiMediaExtractor(nativeDownloader, cookieStore)
 

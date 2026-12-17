@@ -56,7 +56,7 @@ class CookieStoreManager private constructor(context: Context) {
         if (!file.exists() || file.length() == 0L) return false
         return runCatching {
             file.useLines { lines ->
-                parseNetscapeCookieLines(lines).isNotEmpty()
+                hasValidSessionInNetscapeLines(platform, lines)
             }
         }.getOrDefault(false)
     }
@@ -126,7 +126,7 @@ class CookieStoreManager private constructor(context: Context) {
         return when (platform) {
             MediaPlatform.X_TWITTER -> "auth_token" in cookieNames
             MediaPlatform.INSTAGRAM -> "sessionid" in cookieNames
-            MediaPlatform.YOUTUBE -> config.authCookieHints.any { it in cookieNames }
+            MediaPlatform.YOUTUBE -> YOUTUBE_AUTH_COOKIES.any { it in cookieNames }
             else -> config.authCookieHints.any { it in cookieNames }
         }
     }
@@ -268,6 +268,27 @@ class CookieStoreManager private constructor(context: Context) {
     companion object {
         private const val COOKIE_EXPIRY_EPOCH = "2147483647"
         private const val HTTP_ONLY_PREFIX = "#HttpOnly_"
+        private val YOUTUBE_AUTH_COOKIES = setOf(
+            "SID",
+            "SAPISID",
+            "__Secure-3PAPISID",
+            "__Secure-1PSID",
+            "__Secure-3PSID"
+        )
+
+        fun hasValidSessionInNetscapeLines(
+            platform: MediaPlatform,
+            lines: Sequence<String>
+        ): Boolean {
+            val cookies = parseNetscapeCookieLines(lines)
+            if (cookies.isEmpty()) return false
+            return when (platform) {
+                MediaPlatform.YOUTUBE -> YOUTUBE_AUTH_COOKIES.any { !cookies[it].isNullOrBlank() }
+                MediaPlatform.INSTAGRAM -> !cookies["sessionid"].isNullOrBlank()
+                MediaPlatform.X_TWITTER -> !cookies["auth_token"].isNullOrBlank()
+                MediaPlatform.TIKTOK, MediaPlatform.OTHER -> cookies.isNotEmpty()
+            }
+        }
 
         fun parseNetscapeCookieLines(lines: Sequence<String>): LinkedHashMap<String, String> {
             val cookies = linkedMapOf<String, String>()
@@ -331,7 +352,7 @@ class CookieStoreManager private constructor(context: Context) {
                     "https://google.com"
                 ),
                 fileName = "youtube.txt",
-                authCookieHints = setOf("SID", "SAPISID", "__Secure-3PSID", "LOGIN_INFO")
+                authCookieHints = YOUTUBE_AUTH_COOKIES
             )
         )
 

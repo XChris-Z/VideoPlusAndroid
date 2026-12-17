@@ -390,10 +390,21 @@ private fun CookieSessionRow(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
-                text = platform.displayName,
+                text = if (platform == MediaPlatform.YOUTUBE) {
+                    "${platform.displayName} (Opcional)"
+                } else {
+                    platform.displayName
+                },
                 style = MaterialTheme.typography.titleSmall,
                 color = colors.textPrimary
             )
+            if (platform == MediaPlatform.YOUTUBE) {
+                Text(
+                    text = "Opcional · Solo para videos privados, de miembros o +18",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary
+                )
+            }
             GlassPill(
                 label = if (isConnected) "Conectado" else "Sin sesión",
                 tone = if (isConnected) GlassTone.Success else GlassTone.Neutral
@@ -662,7 +673,7 @@ private fun EngineStatusAndUpdateRow(
                 )
             } else {
                 GlassPill(
-                    label = "Actualizar",
+                    label = "Actualizar motor yt-dlp",
                     tone = if (canUpdate) GlassTone.Purple else GlassTone.Neutral,
                     showLed = false,
                     onClick = if (canUpdate) onUpdateClick else null
@@ -881,9 +892,24 @@ private fun LiquidChangelogDialog(onDismiss: () -> Unit) {
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "v1.4.3 · Blindaje de actualizaciones, aviso sutil y galería README",
+                        text = "v1.4.4 · Audio YouTube nativo (M4A/MP3) y corrección de sesiones",
                         style = VideoPlusTheme.hudTypography.telemetryValue,
                         color = colors.accentPrimarySoft
+                    )
+                    Text(
+                        text = "• Audio M4A y MP3 de YouTube descargado primero por motor nativo rápido (NewPipeExtractor + OkHttp + FFmpeg embebido) sin depender de cookies.\n• yt-dlp para YouTube ejecuta siempre el primer intento anónimo sin --cookies y solo reintenta con cookies (clientes tv/web_safari/web) ante errores reales de acceso.\n• Clasificador de errores basado solo en líneas ERROR:, validación estricta de cookies de sesión en YouTube (opcional) e Inicio más limpio sin la tarjeta Cambiar.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textBody
+                    )
+                }
+
+                HorizontalDivider(thickness = 0.7.dp, color = colors.glassDivider)
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "v1.4.3 · Blindaje de actualizaciones, aviso sutil y galería README",
+                        style = VideoPlusTheme.hudTypography.telemetryValue,
+                        color = colors.textPrimary
                     )
                     Text(
                         text = "• Verificación estricta de tag vs versionName/versionCode en GitHub Actions y verificación interna del APK descargado antes de instalar.\n• CacheControl.FORCE_NETWORK y nombre único por versión para evitar instalar cachés viejas.\n• Notificación silenciosa (IMPORTANCE_LOW) y píldora Liquid Glass compacta y animada en Inicio.",

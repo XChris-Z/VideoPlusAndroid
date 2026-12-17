@@ -48,9 +48,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -92,9 +90,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.example.videoplus.EngineInitState
 import com.example.videoplus.core.engine.DetectedContent
-import com.example.videoplus.core.engine.DownloadFormat
 import com.example.videoplus.core.engine.DownloadProgress
-import com.example.videoplus.core.engine.DownloadQuality
 import com.example.videoplus.core.engine.MediaItemType
 import com.example.videoplus.core.engine.MediaMetadata
 import com.example.videoplus.core.engine.MediaPlatform
@@ -347,29 +343,7 @@ fun HomeScreen(
             }
         }
 
-        // --- Selector adaptativo de formato/calidad ---
         val isSingleImage = uiState.detectedContent is DetectedContent.SingleImage
-        val needsVideoAudioOptions = carouselContent == null && !isSingleImage ||
-            (carouselContent != null && (uiState.hasSelectedVideoInCarousel || (carouselContent.hasAudio && uiState.includeCarouselAudio)))
-
-        if (isSingleImage) {
-            ImageOriginalQualityRow(
-                title = "Imagen · Calidad original (JPG/PNG)",
-                subtitle = "Se guardará directo en Pictures/VideoPlus"
-            )
-        } else if (carouselContent != null && !needsVideoAudioOptions) {
-            ImageOriginalQualityRow(
-                title = "Solo fotos · Calidad original (JPG/PNG)",
-                subtitle = "Sin compresión extra · Pictures/VideoPlus"
-            )
-        } else {
-            FormatSummaryGlassRow(
-                selectedFormat = uiState.selectedFormat,
-                selectedQuality = uiState.selectedQuality,
-                enabled = !uiState.isDownloading,
-                onClick = { onOpenDownloadOptions(false) }
-            )
-        }
 
         // --- Botón CTA principal adaptativo ---
         val totalCarouselCount = if (carouselContent != null) {
@@ -578,76 +552,6 @@ private fun SilentPreviewLoadingStrip(
 }
 
 @Composable
-private fun FormatSummaryGlassRow(
-    selectedFormat: DownloadFormat,
-    selectedQuality: DownloadQuality,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    val colors = VideoPlusTheme.colors
-    val icon = if (selectedFormat == DownloadFormat.AUDIO) {
-        Icons.Rounded.MusicNote
-    } else {
-        Icons.Rounded.HighQuality
-    }
-
-    GlassCard(
-        onClick = if (enabled) onClick else null,
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.purpleGlassFill)
-                        .border(0.8.dp, colors.purpleGlassBorder, RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = colors.accentPrimarySoft,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "${selectedFormat.label} · ${selectedQuality.label}",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = selectedQuality.subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            GlassPill(
-                label = "Cambiar",
-                tone = GlassTone.Neutral,
-                showLed = false
-            )
-        }
-    }
-}
-
-@Composable
 private fun MediaPreviewGlassCard(metadata: MediaMetadata) {
     val colors = VideoPlusTheme.colors
     GlassCard(contentPadding = PaddingValues(14.dp)) {
@@ -718,53 +622,6 @@ private fun MediaPreviewGlassCard(metadata: MediaMetadata) {
             )
             if (metadata.thumbnailUrl.isNullOrBlank() && metadata.isWatermarkFree) {
                 GlassPill(label = "Sin marca de agua", tone = GlassTone.Purple)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ImageOriginalQualityRow(
-    title: String,
-    subtitle: String
-) {
-    val colors = VideoPlusTheme.colors
-    GlassCard(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.successSurface)
-                    .border(0.8.dp, colors.successBorder, RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Image,
-                    contentDescription = null,
-                    tint = Color(0xFF6EE7B7),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
         }
     }

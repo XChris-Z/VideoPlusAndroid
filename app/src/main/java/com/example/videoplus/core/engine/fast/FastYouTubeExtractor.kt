@@ -1,7 +1,9 @@
 package com.example.videoplus.core.engine.fast
 
+import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import com.example.videoplus.VideoPlusApplication
 import com.example.videoplus.core.engine.DownloadFormat
 import com.example.videoplus.core.engine.DownloadProgress
 import com.example.videoplus.core.engine.DownloadQuality
@@ -10,7 +12,12 @@ import com.example.videoplus.core.engine.EngineDownloadResult
 import com.example.videoplus.core.engine.MediaMetadata
 import com.example.videoplus.core.engine.MediaPlatform
 import com.example.videoplus.core.engine.PlatformDetector
+import com.yausername.ffmpeg.FFmpeg
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -38,8 +45,11 @@ import java.util.concurrent.TimeUnit
  * con caché en memoria de `StreamInfo` (TTL 3 min) y multiplexado nativo `MediaMuxer`.
  */
 class FastYouTubeExtractor(
+    context: Context,
     private val downloader: NativeStreamDownloader
 ) {
+
+    private val appContext = context.applicationContext
 
     private data class CachedStreamInfo(
         val info: StreamInfo,
@@ -121,8 +131,9 @@ class FastYouTubeExtractor(
     }
 
     /**
-     * Intenta descargar por la vía rápida nativa (`NewPipeExtractor` + `OkHttp` + `MediaMuxer`).
-     * Devuelve `null` si requiere fallback transparente a `yt-dlp` (MP3, live stream o incompatibilidad).
+     * Intenta descargar por la vía rápida nativa (`NewPipeExtractor` + `OkHttp` + `MediaMuxer` / `FFmpeg`).
+     * Soporta tanto Video MP4 como Audio M4A y Audio MP3 (convirtiendo localmente con FFmpeg).
+     * Devuelve `null` únicamente si es live stream o si falla la extracción nativa (video privado/edad/+18).
      */
     suspend fun download(
         url: String,
@@ -132,10 +143,6 @@ class FastYouTubeExtractor(
         processId: String,
         onProgress: (DownloadProgress) -> Unit
     ): EngineDownloadResult? = withContext(Dispatchers.IO) {
-        if (format == DownloadFormat.AUDIO && quality == DownloadQuality.AUDIO_MP3) {
-            return@withContext null
-        }
-
         val startMs = SystemClock.elapsedRealtime()
         val log = StringBuilder()
         return@withContext try {
@@ -157,16 +164,31 @@ class FastYouTubeExtractor(
             log.appendLine("[Engine=Nativo | Cache=$cacheHit | Extract=${extractDurationMs}ms]")
 
             when (format) {
-                DownloadFormat.AUDIO -> downloadAudioM4a(
-                    info = info,
-                    meta = meta,
-                    safeBaseName = safeBaseName,
-                    outputDir = outputDir,
-                    processId = processId,
-                    startMs = startMs,
-                    log = log,
-                    onProgress = onProgress
-                )
+                DownloadFormat.AUDIO -> {
+                    if (quality == DownloadQuality.AUDIO_MP3) {
+                        downloadAudioMp3(
+                            info = info,
+                            meta = meta,
+                            safeBaseName = safeBaseName,
+                            outputDir = outputDir,
+                            processId = processId,
+                            startMs = startMs,
+                            log = log,
+                            onProgress = onProgress
+                        )
+                    } else {
+                        downloadAudioM4a(
+                            info = info,
+                            meta = meta,
+                            safeBaseName = safeBaseName,
+                            outputDir = outputDir,
+                            processId = processId,
+                            startMs = startMs,
+                            log = log,
+                            onProgress = onProgress
+                        )
+                    }
+                }
 
                 DownloadFormat.VIDEO -> downloadVideoMp4(
                     info = info,
@@ -233,34 +255,239 @@ class FastYouTubeExtractor(
         log: StringBuilder,
         onProgress: (DownloadProgress) -> Unit
     ): EngineDownloadResult? {
-        val m4aStream = pickBestM4aAudio(info.audioStreams) ?: return null
-        val targetFile = File(outputDir, "$safeBaseName.m4a")
-        log.appendLine("[NewPipeExtractor] Descargando audio M4A (${m4aStream.averageBitrate} kbps)")
+        val m4aStream = pickBestM4aAudio(info.audioStreams)
+        if (m4aStream != null) {
+            val targetFile = File(outputDir, "$safeBaseName.m4a")
+            log.appendLine("[NewPipeExtractor] Descargando audio M4A (${m4aStream.averageBitrate} kbps)")
 
-        var firstByteRecorded = false
-        val sizeBytes = downloader.downloadToFile(
-            url = m4aStream.content,
-            outputFile = targetFile,
-            processId = processId
-        ) { read, total, speedBps ->
-            if (!firstByteRecorded && read > 0L) {
-                firstByteRecorded = true
-                val firstByteMs = SystemClock.elapsedRealtime() - startMs
-                Log.i(TAG, "[Engine=Nativo | Audio M4A | FirstByte=${firstByteMs}ms]")
-                log.appendLine("[Telemetry] FirstByte=${firstByteMs}ms")
+            var firstByteRecorded = false
+            val sizeBytes = downloader.downloadToFile(
+                url = m4aStream.content,
+                outputFile = targetFile,
+                processId = processId
+            ) { read, total, speedBps ->
+                if (!firstByteRecorded && read > 0L) {
+                    firstByteRecorded = true
+                    val firstByteMs = SystemClock.elapsedRealtime() - startMs
+                    Log.i(TAG, "[Engine=Nativo | Audio M4A | FirstByte=${firstByteMs}ms]")
+                    log.appendLine("[Telemetry] FirstByte=${firstByteMs}ms")
+                }
+                onProgress(buildProgress(DownloadStage.DOWNLOADING, read, total, speedBps, "M4A directo"))
             }
-            onProgress(buildProgress(DownloadStage.DOWNLOADING, read, total, speedBps, "M4A directo"))
+
+            return EngineDownloadResult.Success(
+                file = targetFile,
+                mimeType = "audio/mp4",
+                fileSizeBytes = sizeBytes,
+                fullLog = log.toString(),
+                resolvedTitle = meta.title,
+                resolvedAuthor = meta.author,
+                resolvedThumbnailUrl = meta.thumbnailUrl
+            )
         }
 
-        return EngineDownloadResult.Success(
-            file = targetFile,
-            mimeType = "audio/mp4",
-            fileSizeBytes = sizeBytes,
-            fullLog = log.toString(),
-            resolvedTitle = meta.title,
-            resolvedAuthor = meta.author,
-            resolvedThumbnailUrl = meta.thumbnailUrl
-        )
+        // Si YouTube solo entregó WebM/Opus, bajar directo y convertir localmente con FFmpeg
+        val fallbackAudio = pickBestAnyAudio(info.audioStreams) ?: return null
+        val srcFile = File(outputDir, "${safeBaseName}_src.${fallbackAudio.format?.suffix ?: "webm"}")
+        val targetM4a = File(outputDir, "$safeBaseName.m4a")
+        return try {
+            downloader.downloadToFile(
+                url = fallbackAudio.content,
+                outputFile = srcFile,
+                processId = processId
+            ) { read, total, speedBps ->
+                onProgress(buildProgress(DownloadStage.DOWNLOADING, read, total, speedBps, "Audio directo", maxPercent = 86f))
+            }
+            onProgress(
+                DownloadProgress(
+                    stage = DownloadStage.PROCESSING,
+                    progressPercent = 90f,
+                    speedText = "FFmpeg",
+                    etaText = "M4A",
+                    statusDetail = "Empaquetando M4A",
+                    engineLabel = "Motor rápido"
+                )
+            )
+            val converted = transcodeAudioWithFfmpeg(
+                inputFile = srcFile,
+                outputFile = targetM4a,
+                processId = processId,
+                codecArgs = listOf("-c:a", "aac", "-b:a", "192k"),
+                log = log
+            )
+            if (!converted) {
+                runCatching { targetM4a.delete() }
+                null
+            } else {
+                EngineDownloadResult.Success(
+                    file = targetM4a,
+                    mimeType = "audio/mp4",
+                    fileSizeBytes = targetM4a.length(),
+                    fullLog = log.toString(),
+                    resolvedTitle = meta.title,
+                    resolvedAuthor = meta.author,
+                    resolvedThumbnailUrl = meta.thumbnailUrl
+                )
+            }
+        } finally {
+            runCatching { srcFile.delete() }
+        }
+    }
+
+    private suspend fun downloadAudioMp3(
+        info: StreamInfo,
+        meta: MediaMetadata,
+        safeBaseName: String,
+        outputDir: File,
+        processId: String,
+        startMs: Long,
+        log: StringBuilder,
+        onProgress: (DownloadProgress) -> Unit
+    ): EngineDownloadResult? {
+        val stream = pickBestAnyAudio(info.audioStreams) ?: return null
+        val ext = stream.format?.suffix?.takeIf { it.isNotBlank() } ?: "m4a"
+        val sourceFile = File(outputDir, "${safeBaseName}_src.$ext")
+        val targetMp3 = File(outputDir, "$safeBaseName.mp3")
+        log.appendLine("[NewPipeExtractor] Descargando audio ($ext ${stream.averageBitrate} kbps) para MP3")
+
+        var firstByteRecorded = false
+        return try {
+            downloader.downloadToFile(
+                url = stream.content,
+                outputFile = sourceFile,
+                processId = processId
+            ) { read, total, speedBps ->
+                if (!firstByteRecorded && read > 0L) {
+                    firstByteRecorded = true
+                    val firstByteMs = SystemClock.elapsedRealtime() - startMs
+                    Log.i(TAG, "[Engine=Nativo | Audio->MP3 | FirstByte=${firstByteMs}ms]")
+                    log.appendLine("[Telemetry] FirstByte=${firstByteMs}ms")
+                }
+                onProgress(
+                    buildProgress(
+                        stage = DownloadStage.DOWNLOADING,
+                        readBytes = read,
+                        totalBytes = total,
+                        speedBps = speedBps,
+                        detail = "Audio nativo",
+                        maxPercent = 85f
+                    )
+                )
+            }
+
+            if (downloader.isCancelled(processId)) {
+                return EngineDownloadResult.Cancelled
+            }
+
+            onProgress(
+                DownloadProgress(
+                    stage = DownloadStage.PROCESSING,
+                    progressPercent = 90f,
+                    speedText = "FFmpeg",
+                    etaText = "MP3",
+                    statusDetail = "Convirtiendo audio a MP3",
+                    engineLabel = "Motor rápido"
+                )
+            )
+
+            val ok = transcodeAudioWithFfmpeg(
+                inputFile = sourceFile,
+                outputFile = targetMp3,
+                processId = processId,
+                codecArgs = listOf("-c:a", "libmp3lame", "-q:a", "0"),
+                log = log
+            )
+            if (!ok) {
+                runCatching { targetMp3.delete() }
+                return null
+            }
+
+            EngineDownloadResult.Success(
+                file = targetMp3,
+                mimeType = "audio/mpeg",
+                fileSizeBytes = targetMp3.length(),
+                fullLog = log.toString(),
+                resolvedTitle = meta.title,
+                resolvedAuthor = meta.author,
+                resolvedThumbnailUrl = meta.thumbnailUrl
+            )
+        } finally {
+            runCatching { sourceFile.delete() }
+        }
+    }
+
+    private suspend fun transcodeAudioWithFfmpeg(
+        inputFile: File,
+        outputFile: File,
+        processId: String,
+        codecArgs: List<String>,
+        log: StringBuilder
+    ): Boolean {
+        val app = appContext as? VideoPlusApplication
+        if (app != null && !app.awaitEngineReady()) {
+            log.appendLine("[FFmpeg] Motor aún no inicializado")
+            return false
+        }
+        runCatching { FFmpeg.getInstance().init(appContext) }
+
+        val ffmpegBin = File(appContext.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+        if (!ffmpegBin.exists()) {
+            log.appendLine("[FFmpeg] Binario no encontrado en ${ffmpegBin.absolutePath}")
+            return false
+        }
+
+        val packagesDir = File(File(appContext.noBackupFilesDir, "youtubedl-android"), "packages")
+        val ldLibPath = listOf(
+            File(packagesDir, "ffmpeg/usr/lib").absolutePath,
+            File(packagesDir, "python/usr/lib").absolutePath
+        ).joinToString(":")
+
+        val command = buildList {
+            add(ffmpegBin.absolutePath)
+            add("-y")
+            add("-i")
+            add(inputFile.absolutePath)
+            add("-vn")
+            addAll(codecArgs)
+            add(outputFile.absolutePath)
+        }
+
+        val process = ProcessBuilder(command).apply {
+            environment()["LD_LIBRARY_PATH"] = ldLibPath
+            redirectErrorStream(true)
+        }.start()
+
+        val outputText = StringBuilder()
+        val exitCode = coroutineScope {
+            val cancelWatcher = launch {
+                while (isActive) {
+                    if (downloader.isCancelled(processId)) {
+                        runCatching { process.destroy() }
+                        break
+                    }
+                    delay(80L)
+                }
+            }
+            try {
+                runCatching {
+                    process.inputStream.bufferedReader().forEachLine { line ->
+                        if (outputText.length < 4096) outputText.appendLine(line)
+                    }
+                }
+                process.waitFor()
+            } finally {
+                cancelWatcher.cancel()
+            }
+        }
+        if (downloader.isCancelled(processId)) {
+            runCatching { process.destroy() }
+            return false
+        }
+        log.appendLine("[FFmpeg] exit=$exitCode size=${outputFile.length()}")
+        if (exitCode != 0) {
+            log.appendLine(outputText.toString())
+        }
+        return exitCode == 0 && outputFile.exists() && outputFile.length() > 0L
     }
 
     private suspend fun downloadVideoMp4(
@@ -419,6 +646,18 @@ class FastYouTubeExtractor(
                     s.content.isNotBlank() &&
                     (s.format == MediaFormat.M4A ||
                         s.codec.orEmpty().contains("mp4a", ignoreCase = true))
+            }
+            .sortedByDescending { maxOf(it.averageBitrate, it.bitrate) }
+            .firstOrNull()
+    }
+
+    private fun pickBestAnyAudio(streams: List<AudioStream>): AudioStream? {
+        return pickBestM4aAudio(streams) ?: streams
+            .asSequence()
+            .filter { s ->
+                s.isUrl &&
+                    s.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
+                    s.content.isNotBlank()
             }
             .sortedByDescending { maxOf(it.averageBitrate, it.bitrate) }
             .firstOrNull()
